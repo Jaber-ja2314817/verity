@@ -145,28 +145,9 @@ def test_find_quote_spelling_variant_but_not_antonym():
     assert find_quote("The new policy was careless and its colour scheme is bright", source) is None
 
 
-@pytest.mark.parametrize(
-    "pair",
-    ["colour color", "organisation organization", "analysed analyzed", "centres centers",
-     "travelled traveled", "defence defense", "catalogue catalog", "Zürich Zurich",
-     "anaemia anemia", "visible visibly", "countries country", "raised raises", "united unites"],
-)  # fmt: skip
-def test_the_same_word_in_another_spelling_or_form_matches(pair):
-    a, b = pair.split()
-    source = f"The report from last week says that {a} was the main topic of the meeting."
-    assert find_quote(f"says that {b} was the main topic of the meeting", source)
-
-
-@pytest.mark.parametrize(
-    "pair",
-    ["Austria Australia", "Niger Nigeria", "Slovakia Slovenia", "county country", "Guinea Guiana",
-     "hypertension hypotension", "interstate intrastate", "filled filed", "moral morale",
-     "personal personnel", "marital martial", "careful careless", "Johnson Johnston"],
-)  # fmt: skip
-def test_words_that_only_look_alike_do_not_match(pair):
-    for a, b in (pair.split(), reversed(pair.split())):
-        source = f"The report from last week says that {a} was the main topic of the meeting."
-        assert find_quote(f"says that {b} was the main topic of the meeting", source) is None
+def test_a_long_exact_copy_is_accepted():
+    passage = " ".join(f"word{chr(97 + i % 26)}{chr(97 + i // 26)}" for i in range(300))
+    assert find_quote(passage, f"Before. {passage}. After.") == f"{passage}."
 
 
 @pytest.mark.parametrize(

@@ -232,6 +232,14 @@ async def test_a_dead_check_does_not_hold_claims(store):
     assert (await store.get_check("dead")).error == INTERRUPTED_MESSAGE
 
 
+async def test_a_dead_check_holds_claims_from_none_of_several_requests(store):
+    await store.admit(record("dead"), quota(claims=9), want=9)
+    store.now = lambda: NOW + timedelta(seconds=310)
+    requests = (store.admit(record(f"r{i}"), quota(claims=9), want=3) for i in range(3))
+    assert await asyncio.gather(*requests, return_exceptions=True) == [None] * 3
+    assert await counts(store) == (4, 4, 9)
+
+
 async def test_no_monthly_limit_still_counts(store):
     for i in range(3):
         await store.admit(record(f"r{i}"), quota(claims=None), want=3)

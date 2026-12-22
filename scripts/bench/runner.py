@@ -92,9 +92,12 @@ def make_deps(settings: Settings) -> Deps:
 def is_own_test_set(url: str) -> bool:
     """The claims, their labels and second opinions on them are public on GitHub, also in tests,
     documents and commits. Found by the search, they would hand the pipeline our own answers. So
-    no page of this repository or of a copy with the same name may be a source, and neither may
+    no page of this repository, or of a copy with the same name, may be a source, and neither may
     the website, which shows checked claims."""
-    parts = urlsplit(url.lower())
+    url = url.lower()
+    if "github" in url and "/eval/" in url and "claims" in url:
+        return True  # a copy with another name, or in an archive
+    parts = urlsplit(url)
     host = parts.hostname or ""
     if "github" in host:
         return "verity" in parts.path.split("/")

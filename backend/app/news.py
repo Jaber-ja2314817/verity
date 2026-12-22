@@ -13,14 +13,13 @@ import logging
 import re
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 import httpx
 from tavily.errors import BadRequestError
 
 from . import gdelt
 from .jsonutil import whole_text
-from .search import RAW_CACHE_CHARS, RawResult, Search, SearchUnavailable, iso_date
+from .search import RAW_CACHE_CHARS, RawResult, Search, SearchUnavailable, is_link, iso_date
 from .store import Store
 from .trace import cache_scope, may_use_cache
 from .usage import day_of
@@ -65,14 +64,6 @@ def _rank_score(i: int) -> float:
 
 def _join_texts(*parts: object) -> str:
     return " ".join(p.strip() for p in parts if isinstance(p, str) and p.strip())
-
-
-def _is_link(url: object) -> bool:
-    try:
-        parts = urlsplit(url) if isinstance(url, str) else None
-        return bool(parts and parts.scheme in ("http", "https") and parts.hostname)
-    except ValueError:
-        return False
 
 
 def parse_gnews(response: Any) -> list[dict]:
@@ -213,7 +204,7 @@ class NewsSearch:
 
     async def _fetch(self, url: str, params: dict[str, Any]) -> list[RawResult]:
         articles = PARSERS[self.provider](await self._call_api(url, params))
-        articles = [a for a in articles if _is_link(a["url"])][: self.max_results]
+        articles = [a for a in articles if is_link(a["url"])][: self.max_results]
         if self.fetch_pages:
             pages = await asyncio.gather(*(self._page_text(a["url"]) for a in articles))
         else:

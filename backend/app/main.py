@@ -98,14 +98,17 @@ async def _guarded(coro: Awaitable[None], state: Any, check_id: str) -> None:
         raise
     except Exception:
         log.exception("check_id=%s crashed", check_id)
+        final = {"type": "error", "message": orchestrator.GENERIC_MESSAGE}
         try:
             record = await state.store.get_check(check_id)
-            if record is not None and record.status not in TERMINAL:
+            if record is not None and record.status in TERMINAL:
+                final = _final_event(record)  # its result was saved after all
+            elif record is not None:
                 record.status = "error"
                 record.error = orchestrator.GENERIC_MESSAGE
                 await state.store.save_check(record)
         finally:
-            state.events.emit(check_id, "error", message=orchestrator.GENERIC_MESSAGE)
+            state.events.emit(check_id, final.pop("type"), **final)
 
 
 async def tend_checks(state: Any) -> None:

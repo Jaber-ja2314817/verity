@@ -29,7 +29,7 @@ from .schemas import (
     Stance,
     validate_check_request,
 )
-from .store import new_id, utc_now
+from .store import FINISHED, new_id, utc_now
 from .usage import (
     Quota,
     Refused,
@@ -285,9 +285,12 @@ def create_v1_app(
     async def get_check(check_id: str, key: Annotated[ApiKey, Depends(current_key)]):
         """Status and, once `status` is `done`, the verdict for each claim. Only the key that
         started a check can read it."""
-        record = await get_state().store.get_check(check_id)
+        state = get_state()
+        record = await state.store.get_check(check_id)
         if record is None or record.api_key_id != key.id:
             raise HTTPException(404, "Check not found.")
+        if record.status not in FINISHED:
+            state.checks_open = True  # as for the page of a check
         return to_v1(record)
 
     @api.get("/usage", response_model=V1Usage, summary="Your key's limits and usage")

@@ -143,6 +143,15 @@ def page_date(text: str, today: date | None = None) -> str | None:
 _URL_DATE = re.compile(r"/((?:19|20)\d{2})[/-](\d{1,2})[/-](\d{1,2})(?:/|$|[-_])")
 
 
+def is_link(url: object) -> bool:
+    """Whether it is a web address that can be read and shown."""
+    try:
+        parts = urlsplit(url) if isinstance(url, str) else None
+        return bool(parts and parts.scheme in ("http", "https") and parts.hostname)
+    except ValueError:
+        return False
+
+
 def url_date(url: str, today: date | None = None) -> str | None:
     """YYYY-MM-DD from a dated URL path like /2026/04/14/ (common for news), else None."""
     if not (m := _URL_DATE.search(urlsplit(url).path)):
@@ -466,7 +475,7 @@ def _shrink(response: Any) -> Any:
         return response
     results = []
     for r in response.get("results") or []:
-        if not isinstance(r, dict):
+        if not isinstance(r, dict) or not is_link(r.get("url")):
             continue
         kept = {k: whole_text(r.get(k)) for k in ("url", "title", "content", "favicon", "score")}
         kept["published_date"] = iso_date(r.get("published_date")) or url_date(r.get("url") or "")

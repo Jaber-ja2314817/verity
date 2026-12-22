@@ -97,6 +97,22 @@ def test_crashed_run_check_finishes_record_with_error(tmp_path, fake_llm, fake_s
     assert events[-1] == {"type": "error", "message": GENERIC_MESSAGE}
 
 
+def test_a_crash_after_the_result_was_saved_ends_with_the_result(tmp_path, fake_llm, fake_search):
+    async def crash(check_id, req, deps):
+        record = await deps.store.get_check(check_id)
+        record.status, record.totals = "done", {"model_calls": 4}
+        await deps.store.save_check(record)
+        raise ConnectionError("the answer to the save was lost")
+
+    app, store, bus = make_app(tmp_path, fake_llm, fake_search, run_check=crash)
+    with TestClient(app) as client:
+        check_id = client.post("/api/checks", json={"text": GOOD_TEXT}).json()["id"]
+        client.portal.call(asyncio.sleep, 0.05)
+        assert client.get(f"/api/checks/{check_id}").json()["status"] == "done"
+    store.close()
+    assert bus.history(check_id)[-1] == {"type": "done", "totals": {"model_calls": 4}}
+
+
 def test_startup_fails_checks_left_running_by_previous_process(tmp_path, fake_llm, fake_search):
     store = Store(tmp_path)
     app, _, _ = make_app(tmp_path, fake_llm, fake_search, store=store)

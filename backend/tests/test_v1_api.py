@@ -209,6 +209,23 @@ def test_without_wait_returns_202_and_the_check_can_be_polled(env):
         assert got.json()["status"] in ("queued", "running", "done")
 
 
+def test_an_unfinished_check_that_is_polled_is_looked_after(env):
+    """Its server may have died, and this one may have been idle for so long that it stopped
+    looking for such checks."""
+    build, store, _ = env
+    with TestClient(build()) as client:
+        key, _ = new_api_key(client)
+        check_id = post(client, key).json()["id"]
+        state = client.app.state
+        client.portal.call(store.db.run, "UPDATE checks SET status = 'running'")
+        record = client.portal.call(store.get_check, check_id)
+        record.status, state.checks_open = "running", False
+        sql = "UPDATE checks SET record_json = ? WHERE id = ?"
+        client.portal.call(store.db.run, sql, (record.model_dump_json(), check_id))
+        assert client.get(f"/v1/checks/{check_id}", headers=auth(key)).json()["status"] == "running"
+        assert state.checks_open
+
+
 def test_a_key_cannot_read_another_keys_check_and_the_site_hides_it(env):
     build, *_ = env
     with TestClient(build()) as client:

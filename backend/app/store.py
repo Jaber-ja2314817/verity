@@ -119,9 +119,8 @@ class Store:
         try:
             await self._admit(record, quota, want)
         except ClaimsHeld:
-            # A check that died with its server holds claims it will never use.
-            if not await self.fail_unfinished(STALE_AFTER_S):
-                raise
+            # Perhaps by a check that died with its server and will never use them.
+            await self.fail_unfinished(STALE_AFTER_S)
             await self._admit(record, quota, want)
         self._admissions += 1
         if self._admissions % SWEEP_EVERY == 0:

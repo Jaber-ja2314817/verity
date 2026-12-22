@@ -227,6 +227,8 @@ async def test_gold_page_costs_a_fifth_of_a_credit(deps, fake_llm):
         ("https://github.com/x/verity/commit/de8aa8a", True),
         ("https://github.com/x/verity", True),
         ("https://verity-three.vercel.app/check/abc", True),
+        ("https://github.com/x/verity-fork/blob/main/eval/claims_hard.jsonl", True),
+        ("https://web.archive.org/web/2026/https://github.com/x/y/blob/z/eval/claims.jsonl", True),
         ("https://github.com/x/verity-tools/blob/main/README.md", False),
         ("https://example.com/verity/eval/claims.jsonl", False),
         ("https://www.verity.com/news", False),

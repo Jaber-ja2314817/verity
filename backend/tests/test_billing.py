@@ -11,7 +11,15 @@ from test_config_trace_schemas import BILLING
 from test_config_trace_schemas import settings as plain_settings
 
 from app.accounts import AccountError
-from app.billing import Billing, Paddle, money, parse_event, signature_ok
+from app.billing import (
+    CHECKOUT_LOCK_S,
+    PADDLE_TIMEOUT_S,
+    Billing,
+    Paddle,
+    money,
+    parse_event,
+    signature_ok,
+)
 from app.plans import load_plans
 
 SECRET = BILLING["paddle_webhook_secret"]
@@ -317,6 +325,39 @@ def test_a_checkout_that_is_paid_while_it_is_changed(shop):
     r = shop.post("/billing/checkout", {"plan": "pro"})
     assert r.status_code == 409 and "being processed" in r.json()["detail"]
     assert list(shop.paddle.transactions) == ["txn_1"]
+
+
+def test_when_paddle_is_too_busy_no_second_checkout_is_opened(shop):
+    shop.post("/billing/checkout", {"plan": "plus"})
+    real = shop.paddle.answer
+
+    def busy(request):
+        if request.method == "PATCH":
+            return httpx.Response(429, json={"error": {"code": "too_many_requests"}})
+        return real(request)
+
+    shop.paddle.answer = busy
+    assert shop.post("/billing/checkout", {"plan": "pro"}).status_code == 502
+    assert list(shop.paddle.transactions) == ["txn_1"]
+
+
+async def test_the_checkout_lock_outlasts_all_calls_to_paddle(any_store):
+    """Reading, changing, reading again and creating a transaction."""
+    fake = FakePaddle()
+    billing = Billing(any_store, plain_settings(**BILLING), fake.client())
+    await billing.checkout("u", "plus")
+    real = fake.answer
+
+    def locked(request):
+        if request.method == "PATCH":
+            fake.requests.append(("PATCH", "", {}))
+            return httpx.Response(400, json={"error": {"code": "transaction_locked"}})
+        return real(request)
+
+    fake.answer, fake.requests = locked, []
+    await billing.checkout("u", "pro")
+    assert [method for method, *_ in fake.requests] == ["GET", "PATCH", "GET", "POST"]
+    assert CHECKOUT_LOCK_S > len(fake.requests) * PADDLE_TIMEOUT_S
 
 
 async def test_two_checkouts_at_once_make_one_transaction(any_store):

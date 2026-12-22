@@ -1,9 +1,10 @@
-import os
 import re
 import unicodedata
 from bisect import bisect_right
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+
+from .words import same_word
 
 
 def normalize(s: str) -> str:
@@ -42,21 +43,8 @@ FILLER = frozenset(
     "is are was were be been it its s which who very just percent per cent".split()
 )  # words a quote may drop or add without changing its meaning
 ARTICLES = frozenset("a an the this that these those".split())
-# Endings that make forms of one word. Not "" with "e" or "y": moral/morale, honest/honesty.
-ENDINGS = tuple(
-    frozenset(group.split(","))
-    for group in (",s,es,d,ed,ing,ly", "e,es,ed,ing", "e,y", "y,ies,ied")
-)
-SPELLINGS = tuple(
-    (re.compile(british), american)
-    for british, american in (
-        ("our", "or"), ("ae|oe", "e"), ("tre$", "ter"), ("tres$", "ters"), ("ence$", "ense"),
-        ("ogue", "og"), ("([iy])s(e[drs]?|ing|ation|ations)$", r"\1z\2"),
-        ("([aeiou][^aeiou]+[aeiou])ll(ed|ing|ers?)$", r"\1l\2"),
-    )
-)  # fmt: skip
 MIN_RATIO = 0.8  # token similarity between the model's quote and the source span
-MAX_QUOTE_WORDS = 200  # a longer one is no quote but a model that repeats itself
+MAX_NEAR_WORDS = 200  # a longer one that is no exact copy is a model that repeats itself
 MAX_QUOTE_PARTS = 5  # pieces between "..." that are tried, longest first
 MAX_SENTENCE_WORDS = 50  # a match grows to its whole sentence(s) up to this many words
 
@@ -115,24 +103,6 @@ def _negations(words: list[str]) -> list[str]:
     return sorted(w for w in words if w in NEGATIONS)
 
 
-def _american(word: str) -> str:
-    """One spelling for words such as colour, organise, centre and Zürich."""
-    word = "".join(c for c in unicodedata.normalize("NFKD", word) if not unicodedata.combining(c))
-    for british, american in SPELLINGS:
-        word = british.sub(american, word)
-    return word
-
-
-def _variant(x: str, y: str) -> bool:
-    """The same word in another spelling (colour/color) or form (visible/visibly). Words that
-    merely look alike are not: Austria/Australia, county/country, hypertension/hypotension."""
-    if not (x.isalpha() and y.isalpha()) or min(len(x), len(y)) < 5:
-        return False
-    x, y = _american(x), _american(y)
-    stem = len(os.path.commonprefix((x, y)))
-    return x == y or (stem >= 4 and any({x[stem:], y[stem:]} <= group for group in ENDINGS))
-
-
 def _minor(a: list[str], b: list[str]) -> bool:
     """True if quote words a in place of source words b cannot change the meaning."""
     if a and b and "".join(a) == "".join(b):
@@ -143,7 +113,7 @@ def _minor(a: list[str], b: list[str]) -> bool:
     if not a or not b:
         return FILLER.issuperset(words)
     if len(a) == len(b) == 1:
-        return _variant(a[0], b[0]) or ARTICLES.issuperset(words)
+        return same_word(a[0], b[0]) or ARTICLES.issuperset(words)
     return False
 
 
@@ -262,10 +232,10 @@ def find_quote(
     for part in _quote_parts(quote):
         q = _words(part)
         has_number = any(c.isdigit() for w in q for c in w)
-        if not (min_words_number if has_number else min_words) <= len(q) <= MAX_QUOTE_WORDS:
+        if len(q) < (min_words_number if has_number else min_words):
             continue
         span = _exact(q, src)
-        if span is None and len(q) >= min_words:
+        if span is None and min_words <= len(q) <= MAX_NEAR_WORDS:
             span = _near(q, src, min_words) or _glued(q, src, min_words)
         if span:
             text = _display(src, *span)

@@ -91,6 +91,7 @@ def pg_url():
 
     name = f"t_{secrets.token_hex(8)}"
     with psycopg.connect(TEST_DATABASE_URL, autocommit=True) as conn:
+        conn.execute("SET lock_timeout = '10s'")  # a failed test may leave a transaction open
         conn.execute(f"CREATE SCHEMA {name}")
         joiner = "&" if "?" in TEST_DATABASE_URL else "?"
         yield f"{TEST_DATABASE_URL}{joiner}options=-csearch_path%3D{name}"

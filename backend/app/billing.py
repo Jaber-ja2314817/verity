@@ -37,8 +37,9 @@ ENTITLED = ("active", "trialing", "past_due")
 # A cancelled plan ends at ends_at even if Paddle's last webhook never arrives. The days in between
 # are for one that is only late.
 ENDED_GRACE = timedelta(days=3)
-# One checkout at a time per account; long enough for the calls to Paddle one of them makes.
-CHECKOUT_LOCK_S = 3 * PADDLE_TIMEOUT_S
+# One checkout at a time per account; long enough for the calls to Paddle (up to four)
+# one of them makes.
+CHECKOUT_LOCK_S = 5 * PADDLE_TIMEOUT_S
 # A transaction the customer has not paid yet, so it can be shown again instead of a second one.
 UNPAID = ("draft", "ready")
 CANCELED = "canceled"  # of a transaction or a subscription
@@ -322,7 +323,7 @@ class Billing:
         try:
             known = await self.subscriptions(user_id)
             now = self.store.now()
-            if any(s.entitled(now) or s.status == "paused" for s in known):
+            if any(s.entitled(now) or (s.status == "paused" and not s.over(now)) for s in known):
                 raise AccountError(409, "You already have a plan. Change it on your account page.")
             transaction = await self._open_transaction(user_id, price, {s.id for s in known})
         except PaddleError as e:
@@ -371,7 +372,7 @@ class Billing:
         try:
             await self.paddle.change_transaction(transaction_id, price)
         except PaddleError as e:
-            if 400 <= e.status < 500:
+            if 400 <= e.status < 500 and e.status != 429:  # 429: too many requests for now
                 log.warning("paddle did not change a checkout (%s)", e)
                 return False
             raise
