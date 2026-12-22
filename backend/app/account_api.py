@@ -168,9 +168,10 @@ def create_account_router(get_state: Callable[[], Any]) -> APIRouter:
         if user is None:
             return {"user": None}
         store, now, owner = state.store, state.store.now(), user_owner(user.id)
-        (plan, sub), claims, checks = await asyncio.gather(
+        (plan, sub), claims, held, checks = await asyncio.gather(
             state.billing.current(user.id),
             store.usage(claims_scope(owner), month_of(now)),
+            store.claims_held(owner, month_of(now)),
             store.usage(checks_scope(owner), day_of(now)),
         )
         return {
@@ -179,6 +180,7 @@ def create_account_router(get_state: Callable[[], Any]) -> APIRouter:
             "usage": {
                 "month": month_of(now),
                 "claims_used": claims,
+                "claims_held": held,  # part of claims_used that running checks may give back
                 "claims_remaining": max(0, plan.monthly_claims - claims),
                 "claims_reset_at": next_month(now).isoformat(timespec="minutes"),
                 "checks_today": checks,

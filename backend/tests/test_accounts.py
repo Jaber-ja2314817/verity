@@ -78,6 +78,7 @@ def test_sign_up_sign_out_sign_in(open_site):
     assert me["user"]["email"] == EMAIL and "id" not in me["user"]
     assert me["plan"]["id"] == "free" and me["subscription"] is None
     assert me["usage"]["claims_used"] == 0 and me["usage"]["claims_remaining"] == 30
+    assert me["usage"]["claims_held"] == 0
 
     assert site.post("/auth/logout").json() == {"status": "signed_out"}
     assert site.me() == {"user": None}

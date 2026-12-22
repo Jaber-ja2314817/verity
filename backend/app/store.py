@@ -124,7 +124,7 @@ class Store:
                     reserved = n
                     break
             if not reserved:
-                if await self._claims_held(tx, quota.owner, month):
+                if await self.claims_held(quota.owner, month, tx):
                     raise Refused(CLAIMS_HELD_MESSAGE, CLAIMS_HELD_RETRY_S)
                 message = quota.claims_message.format(cap=quota.monthly_claims)
                 raise Refused(message, seconds_until_next_month(now))
@@ -147,14 +147,15 @@ class Store:
         it does not exist (any more)."""
         return await tx.run("UPDATE users SET id = id WHERE id = ?", (user_id,)) == 1
 
-    async def _claims_held(self, tx: Tx, owner: str, month: str) -> bool:
-        """Do running checks hold claims that they may still give back?"""
-        row = await tx.one(
-            f"SELECT 1 FROM checks WHERE owner = ? AND month = ? AND claims_reserved > 0 AND {OPEN}"
-            " LIMIT 1",
+    async def claims_held(self, owner: str, month: str, tx: Tx | None = None) -> int:
+        """The claims that running checks have reserved. They count as used, but what a check does
+        not need comes back when it ends."""
+        row = await (tx or self.db).one(
+            "SELECT COALESCE(SUM(claims_reserved), 0) FROM checks "
+            f"WHERE owner = ? AND month = ? AND {OPEN}",
             (owner, month),
         )
-        return row is not None
+        return int(row[0]) if row else 0
 
     async def save_check(self, record: CheckRecord) -> bool:
         """Save a check's progress or result. A finished check never changes again: False means

@@ -196,7 +196,7 @@ async def test_the_last_claims_of_the_month_limit_the_check(store):
     with pytest.raises(Refused, match="still running hold") as held:
         await store.admit(record("c"), quota(claims=4), want=3)
     assert held.value.retry_after == 30  # they may use fewer than they reserved
-    assert await counts(store) == (2, 2, 4)
+    assert await counts(store) == (2, 2, 4) and await store.claims_held("key:k1", MONTH) == 4
     await store.save_check(record("a", "done", claims=[claim(1), claim(2), claim(3)]))
     await store.save_check(record("b", "done", claims=[claim(1)]))
     with pytest.raises(Refused, match="all 4 claims used") as used:

@@ -27,7 +27,8 @@ export function planFeatures(plan: Plan): { label: string; value: string }[] {
 
 // ---- usage ----
 export function claimsLeftLine(me: Me): string {
-  const { claims_remaining: left, claims_reset_at, checks_remaining_today } = me.usage;
+  const { claims_remaining: left, claims_held, claims_reset_at, checks_remaining_today } = me.usage;
+  if (left <= 0 && claims_held) return "Your running checks hold your last claims this month. Some may be free again soon.";
   if (left <= 0) return `No claims left this month. They reset on ${formatDay(claims_reset_at, true)} (UTC).`;
   if (checks_remaining_today <= 0) return "No checks left today. They reset at 00:00 UTC.";
   return `${num(left)} of ${num(me.plan.monthly_claims)} claims left this month.`;

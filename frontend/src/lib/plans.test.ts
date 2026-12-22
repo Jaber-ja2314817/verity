@@ -47,6 +47,16 @@ describe("planMove", () => {
   });
 });
 
+describe("claimsLeftLine", () => {
+  it("does not call claims gone that a running check may give back", () => {
+    const me = member(free, null, 30);
+    expect(claimsLeftLine(me)).toMatch(/^No claims left this month/);
+    me.usage.claims_held = 3;
+    expect(claimsLeftLine(me)).toMatch(/running checks hold/);
+    expect(claimsLeftLine(member(free))).toBe("18 of 30 claims left this month.");
+  });
+});
+
 describe("subscriptionNote", () => {
   it("says what happens next", () => {
     expect(subscriptionNote(null)).toBeNull();

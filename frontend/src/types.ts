@@ -148,6 +148,7 @@ export interface PlanList {
 export interface Usage {
   month: string; // YYYY-MM
   claims_used: number;
+  claims_held?: number; // part of claims_used that running checks hold and may give back
   claims_remaining: number;
   claims_reset_at: string;
   checks_today: number;
