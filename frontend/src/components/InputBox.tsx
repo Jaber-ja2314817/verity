@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { MAX_CLAIMS, phrasingHint } from "../lib/claims";
 import type { SearchMode } from "../types";
 
@@ -112,6 +112,8 @@ interface Props {
   onChange: (v: string) => void;
   submitting: boolean;
   error: string | null;
+  /** Shown under the error: what the visitor can do about it. */
+  errorHelp?: ReactNode;
   onSubmit: () => void;
   autoFocus?: boolean;
   /** Show the Auto / News toggle; only when the server has news search configured. */
@@ -177,14 +179,17 @@ export default function InputBox(p: Props) {
         <SearchModeToggle value={p.searchMode ?? "auto"} onChange={p.onSearchModeChange} />
       )}
       <div className="flex flex-col gap-4 border-t border-line px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-        <p
-          id={noteId}
-          role={note.tone === "error" ? "alert" : undefined}
-          aria-live="polite"
-          className={`text-xs ${note.tone === "error" ? "text-v-false" : note.tone === "hint" ? "text-v-misleading" : "text-muted"}`}
-        >
-          {note.text}
-        </p>
+        <div>
+          <p
+            id={noteId}
+            role={note.tone === "error" ? "alert" : undefined}
+            aria-live="polite"
+            className={`text-xs ${note.tone === "error" ? "text-v-false" : note.tone === "hint" ? "text-v-misleading" : "text-muted"}`}
+          >
+            {note.text}
+          </p>
+          {p.error && p.errorHelp}
+        </div>
         <button
           type="submit"
           disabled={p.submitting}

@@ -27,6 +27,8 @@ export interface ClaimProgress {
   debated?: boolean;
   rechecked?: boolean; // both models said UNVERIFIED; searching again
   final?: Verdict;
+  failed?: boolean; // there is no verdict: `final` is a placeholder
+  cachedAt?: string | null; // reused from a check made at this time
 }
 
 export interface Progress {
@@ -104,6 +106,8 @@ function fromRecord(p: Progress, record: CheckRecord): Progress {
       {
         text: c.text,
         final: c.result.final,
+        failed: c.failed ?? false,
+        cachedAt: c.cached_at ?? null,
         agreed: c.result.agreed,
         debated: c.result.debated,
         rechecked: c.result.rechecked ?? false,
@@ -208,6 +212,7 @@ export function checkReducer(state: CheckState, action: CheckAction): CheckState
             final: action.final,
             agreed: action.agreed,
             debated: action.debated,
+            cachedAt: action.cached_at ?? null,
             ...(action.rechecked !== undefined && { rechecked: action.rechecked }),
           },
           "done",

@@ -29,7 +29,9 @@ function claimDetail(c: ClaimProgress): string | null {
       );
     return parts.join(" · ") || null;
   }
-  if (c.stage === "done" && c.final) return VERDICT[c.final.label].title;
+  if (c.stage === "done" && c.failed) return "checking failed";
+  if (c.stage === "done" && c.final)
+    return VERDICT[c.final.label].title + (c.cachedAt ? " · from a recent check" : "");
   return null;
 }
 

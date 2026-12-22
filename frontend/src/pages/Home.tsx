@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
-import { api, ApiError } from "../api";
-import InputBox, { detectMode, validateInput } from "../components/InputBox";
-import { humanizeWait } from "../lib/format";
-import { startCheck } from "../lib/liveChecks";
+import { useLocation } from "react-router-dom";
+import { api } from "../api";
+import InputBox, { validateInput } from "../components/InputBox";
+import LimitOffer from "../components/LimitOffer";
+import { claimsLeftLine } from "../lib/plans";
+import { useFreshMe, useSite } from "../lib/site";
+import { useStartCheck } from "../lib/useStartCheck";
 import { useTitle } from "../lib/useTitle";
 import type { Example, SearchMode } from "../types";
 
@@ -33,19 +35,11 @@ const PILLARS = [
   },
 ];
 
-function friendly(e: unknown): string {
-  if (e instanceof ApiError) {
-    // Rate-limit messages already say how long to wait; just make long waits readable.
-    if (e.status === 429) return humanizeWait(e.message);
-    if (e.status >= 500) return "Verity is having trouble right now. Please try again in a moment.";
-    return e.message;
-  }
-  return "Something went wrong. Please try again.";
-}
-
 export default function Home() {
   useTitle(null);
-  const navigate = useNavigate();
+  useFreshMe();
+  const { health, me } = useSite();
+  const { busy, error, offer, start, clear } = useStartCheck();
   const location = useLocation();
   const prefill = (location.state as { prefill?: unknown } | null)?.prefill;
   const [value, setValue] = useState(typeof prefill === "string" ? prefill : "");
@@ -64,35 +58,12 @@ export default function Home() {
       alive = false;
     };
   }, []);
-  const [newsAvailable, setNewsAvailable] = useState(false);
+  const newsAvailable = health?.news_search === true; // no toggle: the server searches the web
   const [searchMode, setSearchMode] = useState<SearchMode>("auto");
-  useEffect(() => {
-    let alive = true;
-    api
-      .health()
-      .then((h) => alive && setNewsAvailable(h.news_search === true))
-      .catch(() => undefined); // no toggle; the server then searches the web
-    return () => {
-      alive = false;
-    };
-  }, []);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  async function investigate(raw: string) {
+  function investigate(raw: string) {
     const v = raw.trim();
-    if (validateInput(v) || submitting) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      const base = detectMode(v) === "url" ? { url: v } : { text: v };
-      const body = newsAvailable ? { ...base, mode: searchMode } : base;
-      const id = await startCheck(body);
-      navigate(`/c/${id}`);
-    } catch (e) {
-      setError(friendly(e));
-      setSubmitting(false);
-    }
+    if (!validateInput(v)) void start(v, newsAvailable ? { mode: searchMode } : {});
   }
 
   return (
@@ -114,16 +85,18 @@ export default function Home() {
           value={value}
           onChange={(v) => {
             setValue(v);
-            setError(null);
+            clear();
           }}
-          submitting={submitting}
+          submitting={busy}
           error={error}
+          errorHelp={<LimitOffer offer={offer} input={value} />}
           onSubmit={() => investigate(value)}
           autoFocus={typeof prefill === "string"}
           newsAvailable={newsAvailable}
           searchMode={searchMode}
           onSearchModeChange={setSearchMode}
         />
+        {me && <p className="mt-3 text-xs text-muted">{claimsLeftLine(me)}</p>}
         <div className="mt-6 flex flex-wrap items-baseline gap-x-4 gap-y-2 text-xs">
           <span className="uppercase tracking-[0.08em] text-muted">Explore a sample</span>
           <ul className="flex flex-wrap gap-x-4 gap-y-2">
@@ -131,7 +104,7 @@ export default function Home() {
               <li key={x.value}>
                 <button
                   type="button"
-                  disabled={submitting}
+                  disabled={busy}
                   onClick={() => {
                     setValue(x.value);
                     investigate(x.value);

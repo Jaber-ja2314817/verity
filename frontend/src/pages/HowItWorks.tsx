@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../api";
+import GdeltCredit from "../components/GdeltCredit";
+import { useSite } from "../lib/site";
 import { useTitle } from "../lib/useTitle";
 import type { Health } from "../types";
 
@@ -112,19 +112,8 @@ function modelName(stage: Stage, health: Health | null, failed: boolean): string
 
 export default function HowItWorks() {
   useTitle("How it works");
-  const [health, setHealth] = useState<Health | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    api
-      .health()
-      .then((h) => alive && setHealth(h))
-      .catch(() => alive && setFailed(true));
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const { status, health, accounts, billing } = useSite();
+  const failed = status === "failed";
 
   return (
     <article className="pt-6 sm:pt-12">
@@ -202,6 +191,37 @@ export default function HowItWorks() {
         </dl>
       </section>
 
+      <div className="mt-16 grid gap-10 md:grid-cols-2">
+        <section>
+          <h2 className="font-serif text-2xl tracking-tight">Recent results are reused</h2>
+          <p className="mt-3 leading-relaxed text-muted">
+            When the same claim was checked recently, Verity shows that result instead of searching again, with
+            the date it was checked. Results about settled facts are kept for up to 7 days. Results about recent
+            events, and Unverified ones, are kept for up to 6 hours. “Check again” ignores them and searches from
+            scratch.
+          </p>
+        </section>
+        <section>
+          <h2 className="font-serif text-2xl tracking-tight">What a check costs</h2>
+          <p className="mt-3 leading-relaxed text-muted">
+            Two things cost money: the model calls and the searches. Each result lists both under “Model trace”,
+            with the tokens and time of every model call. Results from before search costs were recorded show the
+            model cost only.
+          </p>
+        </section>
+        {accounts && (
+          <section>
+            <h2 className="font-serif text-2xl tracking-tight">What an account stores</h2>
+            <p className="mt-3 leading-relaxed text-muted">
+              Your email address, your password as a hash (the password itself is not kept), the checks you make
+              while signed in, how many claims you used, and your API keys: their name, first characters and a
+              hash. A cookie keeps you signed in. Anyone who has the link to a check can open it.
+              {billing && " For a paid plan, Verity also keeps its state and dates. Paddle handles the payment, so Verity never sees your card."}
+            </p>
+          </section>
+        )}
+      </div>
+
       <section className="mt-16 rounded-2xl border border-line bg-surface p-5 sm:p-6">
         <h2 className="font-serif text-2xl tracking-tight">Limits</h2>
         <ul className="mt-3 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-muted">
@@ -212,8 +232,12 @@ export default function HowItWorks() {
         </ul>
       </section>
 
-      <p className="mt-14 text-sm text-muted">
-        Every AI call is shown in the model trace on each result: model, tokens, time and cost.{" "}
+      {health?.news_provider === "gdelt" && (
+        <p className="mt-14 text-sm text-muted">
+          <GdeltCredit className="underline decoration-line underline-offset-4 hover:text-ink" />
+        </p>
+      )}
+      <p className={`${health?.news_provider === "gdelt" ? "mt-3" : "mt-14"} text-sm`}>
         <Link to="/" className="font-medium text-ink underline decoration-accent underline-offset-4">
           Try a check →
         </Link>

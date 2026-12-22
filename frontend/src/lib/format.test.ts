@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { checkToText, formatCost, fullInput, humanizeWait, formatSeconds, formatTokens, shortModel } from "./format";
+import {
+  checkToText, formatCost, formatDay, formatSeconds, formatTokens, formatWait, fullInput, humanizeWait, shortModel,
+} from "./format";
 import type { CheckRecord } from "../types";
 
 describe("format", () => {
@@ -27,6 +29,13 @@ describe("format", () => {
     expect(humanizeWait("Please wait 30 seconds and try again.")).toBe("Please wait 30 seconds and try again.");
     expect(humanizeWait("Please wait 1 seconds and try again.")).toBe("Please wait 1 second and try again.");
     expect(humanizeWait("Try again tomorrow.")).toBe("Try again tomorrow.");
+  });
+  it("formats waits and days", () => {
+    expect([1, 45, 90, 5400, 180_000, 900_000].map(formatWait)).toEqual([
+      "1 second", "45 seconds", "about 2 minutes", "about 2 hours", "about 3 days", "about 11 days",
+    ]);
+    expect(formatDay("2027-01-01T00:00:00+00:00", true)).toBe("January 1, 2027");
+    expect(formatDay("nonsense")).toBe("");
   });
   it("returns the full submitted input, or the preview only when it isn't cut off", () => {
     const base: CheckRecord = {
@@ -66,5 +75,12 @@ describe("format", () => {
     expect(text).toContain("Both models agreed independently.");
     expect(text).toContain('- "Who won?" (Open question - rephrase it as a statement)');
     expect(text).toContain("Full result: https://verity.app/c/x");
+
+    const claim = record.claims[0];
+    const failed = checkToText({ ...record, claims: [{ ...claim, failed: true }] }, "u");
+    expect(failed).toContain("NOT CHECKED");
+    expect(failed).not.toMatch(/FALSE|Not visible/);
+    const reused = checkToText({ ...record, claims: [{ ...claim, cached_at: "2026-12-20T14:12:00Z" }] }, "u");
+    expect(reused).toContain("Checked on Dec 20, 2026");
   });
 });

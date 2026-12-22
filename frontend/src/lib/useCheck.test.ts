@@ -108,6 +108,19 @@ describe("checkReducer", () => {
     expect(s.progress.claims).toMatchObject([{ id: 2, stage: "done", text: "c2" }]);
   });
 
+  it("knows which finished claims were reused or failed", () => {
+    let s = run([
+      { type: "claims_found", claims: [{ id: 1, text: "a" }, { id: 2, text: "b" }], skipped: 0, language: "en" },
+      { type: "claim_done", claim_id: 1, final: verdict, agreed: true, debated: false, cached_at: "2026-12-20T14:12:00Z" },
+    ]);
+    expect(s.progress.claims[0]).toMatchObject({ stage: "done", cachedAt: "2026-12-20T14:12:00Z" });
+    const result = { draft: verdict, jury: verdict, agreed: true, debated: false, final: verdict };
+    s = run([{ type: "record", record: record({
+      language: "en", claims: [{ id: 2, text: "b", queries: [], evidence: [], result, failed: true, cached_at: null }],
+    }) }], s);
+    expect(s.progress.claims[1]).toMatchObject({ stage: "done", failed: true, cachedAt: null });
+  });
+
   it("treats a done record as the final step", () => {
     const s = run([{ type: "record", record: record({ status: "done", language: "en", totals: { duration_s: 3 } }) }]);
     expect(currentStep(s)).toBe(5);

@@ -1,8 +1,10 @@
+import { Link } from "react-router-dom";
 import JuryStatus from "./JuryStatus";
 import SourceList from "./SourceList";
-import VerdictBadge from "./VerdictBadge";
-import { confidenceLevel, type JuryModels } from "../lib/claims";
+import VerdictBadge, { FailedBadge } from "./VerdictBadge";
+import { claimState, confidenceLevel, type JuryModels } from "../lib/claims";
 import { outletCount } from "../lib/evidence";
+import { formatDate } from "../lib/format";
 import { VERDICT } from "../lib/verdict";
 import type { ClaimProgress } from "../lib/useCheck";
 import type { ClaimResult, Label, Verdict } from "../types";
@@ -99,7 +101,38 @@ function SearchNote({ claim }: { claim: ClaimResult }) {
   );
 }
 
+/** Checking this claim failed: there is no verdict, evidence or jury to show. */
+function FailedClaim({ claim }: { claim: ClaimResult }) {
+  return (
+    <article
+      id={`claim-${claim.id}`}
+      aria-labelledby={`claim-${claim.id}-text`}
+      className="scroll-mt-6 rounded-2xl border border-dashed border-line p-5 sm:p-6"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <p className="font-mono text-xs text-muted">Claim {claim.id}</p>
+        <FailedBadge />
+      </div>
+      <h2 id={`claim-${claim.id}-text`} className="mt-2 font-serif text-lg leading-snug sm:text-xl">
+        {claim.text}
+      </h2>
+      <p className="mt-4 text-sm leading-relaxed text-muted">
+        Something went wrong while checking this claim, so there is no verdict. That says nothing about whether
+        it is true. It was not counted as a checked claim.
+      </p>
+      <Link
+        to="/"
+        state={{ prefill: claim.text }}
+        className="mt-3 inline-block text-xs font-medium text-accent-ink underline decoration-accent/40 underline-offset-4 hover:decoration-accent"
+      >
+        Try this claim again →
+      </Link>
+    </article>
+  );
+}
+
 export default function ClaimCard({ claim, models }: { claim: ClaimResult; models?: JuryModels }) {
+  if (claimState(claim) === "failed") return <FailedClaim claim={claim} />;
   const v = claim.result.final;
   return (
     <article
@@ -114,6 +147,11 @@ export default function ClaimCard({ claim, models }: { claim: ClaimResult; model
       <h2 id={`claim-${claim.id}-text`} className="mt-2 font-serif text-lg leading-snug sm:text-xl">
         {claim.text}
       </h2>
+      {claim.cached_at && (
+        <p className="mt-2 text-xs text-muted">
+          Checked on <time dateTime={claim.cached_at}>{formatDate(claim.cached_at)}</time>
+        </p>
+      )}
       <div className="mt-4">
         {v.label === "UNVERIFIED" ? <UnverifiedNote verdict={v} /> : <ConfidenceBar value={v.confidence} label={v.label} />}
       </div>

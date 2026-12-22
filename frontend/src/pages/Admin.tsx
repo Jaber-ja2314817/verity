@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { adminApi, ApiError } from "../api";
-import { copy } from "../lib/clipboard";
+import AdminUsageTable from "../components/AdminUsageTable";
+import ConfirmButton from "../components/ConfirmButton";
+import NewKey from "../components/NewKey";
 import { adminErrorMessage } from "../lib/developers";
+import { button, field, ghost } from "../lib/ui";
 import { useTitle } from "../lib/useTitle";
 import type { AdminKey, CreatedKey } from "../types";
 
@@ -29,14 +32,15 @@ function problem(e: unknown): { status: number; message: string } {
   return { status: 0, message: "Something went wrong. Try again." };
 }
 
-const field =
-  "mt-1 block w-full border border-line bg-frame px-3 py-2 text-sm text-ink placeholder:text-muted focus:border-accent focus:outline-none";
-const button =
-  "inline-flex items-center justify-center bg-accent px-5 py-2.5 text-sm text-on-accent transition hover:bg-ink disabled:cursor-not-allowed disabled:opacity-60";
-const ghost = "border border-line px-3 py-1.5 text-xs text-muted transition hover:border-ink hover:text-ink";
-
 function day(iso: string): string {
   return iso.slice(0, 10);
+}
+
+/** "212 / 1,000", or "212, no limit". */
+function ofLimit(used: number | undefined, limit: number | "plan" | null | undefined): string {
+  const amount = (used ?? 0).toLocaleString("en-US");
+  if (limit === null || limit === undefined) return `${amount}, no limit`;
+  return `${amount} / ${limit.toLocaleString("en-US")}`;
 }
 
 export default function Admin() {
@@ -55,12 +59,11 @@ export default function Admin() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<CreatedKey | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
 
   const [name, setName] = useState("");
   const [rate, setRate] = useState("");
   const [quota, setQuota] = useState("");
+  const [claims, setClaims] = useState("");
 
   const signOut = useCallback(() => {
     writeSecret("");
@@ -112,12 +115,13 @@ export default function Admin() {
         name: name.trim(),
         ...(rate ? { rate_per_minute: Number(rate) } : {}),
         ...(quota ? { daily_quota: Number(quota) } : {}),
+        ...(claims ? { monthly_claims: Number(claims) } : {}),
       };
       setCreated(await adminApi.create(secret, body));
-      setCopied(false);
       setName("");
       setRate("");
       setQuota("");
+      setClaims("");
       await load(secret);
     } catch (err) {
       setError(problem(err).message);
@@ -126,12 +130,7 @@ export default function Admin() {
   }
 
   async function revoke(id: string) {
-    if (confirmId !== id) {
-      setConfirmId(id);
-      return;
-    }
     setBusy(true);
-    setConfirmId(null);
     try {
       await adminApi.revoke(secret, id);
       await load(secret);
@@ -194,36 +193,20 @@ export default function Admin() {
       )}
 
       {created && (
-        <div role="status" className="mt-6 border border-accent/60 bg-surface p-4">
-          <p className="text-sm">
-            <strong>Key created for “{created.name}”.</strong> Copy it now. It is shown only once and cannot be
-            recovered.
-          </p>
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <code className="break-all bg-frame px-3 py-2 font-mono text-xs">{created.key}</code>
-            <button
-              type="button"
-              className={ghost}
-              onClick={async () => setCopied(await copy(created.key))}
-            >
-              {copied ? "Copied" : "Copy key"}
-            </button>
-            <button type="button" className={ghost} onClick={() => setCreated(null)}>
-              I saved it
-            </button>
-          </div>
+        <div className="mt-6">
+          <NewKey key={created.id} name={created.name} value={created.key} onDone={() => setCreated(null)} />
         </div>
       )}
 
       <form onSubmit={createKey} className="mt-8 border border-rule/80 bg-surface p-4 sm:p-6">
         <h2 className="font-serif text-xl font-light">Create a key</h2>
-        <div className="mt-4 grid gap-4 sm:grid-cols-[2fr_1fr_1fr]">
+        <div className="mt-4 grid gap-4 sm:grid-cols-[2fr_1fr_1fr_1fr]">
           <label className="text-xs text-muted">
             Name (who it is for)
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} className={field} />
           </label>
           <label className="text-xs text-muted">
-            Per minute
+            Checks per minute
             <input
               type="number"
               min={1}
@@ -235,13 +218,25 @@ export default function Admin() {
             />
           </label>
           <label className="text-xs text-muted">
-            Per day
+            Checks per day
             <input
               type="number"
               min={1}
               max={100000}
               value={quota}
               onChange={(e) => setQuota(e.target.value)}
+              placeholder="default"
+              className={field}
+            />
+          </label>
+          <label className="text-xs text-muted">
+            Claims per month
+            <input
+              type="number"
+              min={1}
+              max={10000000}
+              value={claims}
+              onChange={(e) => setClaims(e.target.value)}
               placeholder="default"
               className={field}
             />
@@ -253,13 +248,14 @@ export default function Admin() {
       </form>
 
       <div className="mt-8 overflow-x-auto">
-        <table className="w-full min-w-[40rem] border-collapse text-sm">
+        <table className="w-full min-w-[46rem] border-collapse text-sm">
           <thead>
             <tr className="eyebrow text-left text-muted">
               <th className="py-2 pr-3 font-normal">Name</th>
               <th className="py-2 pr-3 font-normal">Key</th>
               <th className="py-2 pr-3 font-normal">Per min</th>
-              <th className="py-2 pr-3 font-normal">Today / day</th>
+              <th className="py-2 pr-3 font-normal">Checks today</th>
+              <th className="py-2 pr-3 font-normal">Claims this month</th>
               <th className="py-2 pr-3 font-normal">Created</th>
               <th className="py-2 font-normal" />
             </tr>
@@ -267,14 +263,14 @@ export default function Admin() {
           <tbody>
             {keys === null && (
               <tr>
-                <td colSpan={6} className="py-4 text-muted">
+                <td colSpan={7} className="py-4 text-muted">
                   Loading…
                 </td>
               </tr>
             )}
             {keys?.length === 0 && (
               <tr>
-                <td colSpan={6} className="py-4 text-muted">
+                <td colSpan={7} className="py-4 text-muted">
                   No keys yet.
                 </td>
               </tr>
@@ -283,23 +279,22 @@ export default function Admin() {
               <tr key={k.id} className={`border-t border-line ${k.revoked_at ? "text-muted" : ""}`}>
                 <td className="py-2 pr-3">{k.name}</td>
                 <td className="py-2 pr-3 font-mono text-xs">{k.prefix}…</td>
-                <td className="py-2 pr-3 tabular-nums">{k.rate_per_minute}</td>
+                <td className="py-2 pr-3 tabular-nums">{k.user_id ? "plan" : k.rate_per_minute}</td>
+                <td className="py-2 pr-3 tabular-nums">{ofLimit(k.used_today, k.user_id ? "plan" : k.daily_quota)}</td>
                 <td className="py-2 pr-3 tabular-nums">
-                  {k.used_today ?? 0} / {k.daily_quota}
+                  {ofLimit(k.claims_this_month, k.user_id ? "plan" : k.monthly_claims)}
                 </td>
-                <td className="py-2 pr-3 tabular-nums">{day(k.created_at)}</td>
+                <td className="py-2 pr-3 whitespace-nowrap tabular-nums">{day(k.created_at)}</td>
                 <td className="py-2 text-right no-underline">
                   {k.revoked_at ? (
-                    <span className="text-xs">revoked {day(k.revoked_at)}</span>
+                    <span className="text-xs whitespace-nowrap">revoked {day(k.revoked_at)}</span>
                   ) : (
-                    <button
-                      type="button"
+                    <ConfirmButton
+                      label="Revoke"
+                      confirm="Click again to revoke"
                       disabled={busy}
-                      onClick={() => revoke(k.id)}
-                      className={`${ghost} ${confirmId === k.id ? "border-v-false text-v-false" : ""}`}
-                    >
-                      {confirmId === k.id ? "Click again to revoke" : "Revoke"}
-                    </button>
+                      onConfirm={() => revoke(k.id)}
+                    />
                   )}
                 </td>
               </tr>
@@ -307,6 +302,13 @@ export default function Admin() {
           </tbody>
         </table>
       </div>
+      {keys?.some((k) => k.user_id) && (
+        <p className="mt-3 text-xs text-muted">
+          “plan”: the key belongs to an account. Its limits come from the account's plan, and its numbers are for
+          the whole account.
+        </p>
+      )}
+      {keys && <AdminUsageTable secret={secret} keys={keys} />}
     </section>
   );
 }

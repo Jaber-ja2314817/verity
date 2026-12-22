@@ -1,4 +1,4 @@
-import type { ExtractedClaim, JuryResult, TraceEntry } from "../types";
+import type { ClaimResult, ExtractedClaim, JuryResult, TraceEntry } from "../types";
 
 /** Matches backend Settings.max_claims (default). Used only for copy. */
 export const MAX_CLAIMS = 3;
@@ -34,15 +34,26 @@ export interface SkipInfo {
   hint: string | null; // what the user can do about it
 }
 
-/** Why a statement wasn't checked, and how to get it checked. */
-export function skipInfo(c: ExtractedClaim): SkipInfo {
+/** failed: there is no verdict; reused: the verdict comes from an earlier check. */
+export type ClaimState = "failed" | "reused" | "checked";
+
+export function claimState(c: Pick<ClaimResult, "failed" | "cached_at">): ClaimState {
+  if (c.failed) return "failed";
+  return c.cached_at ? "reused" : "checked";
+}
+
+function overLimitReason(limit: number): string {
+  if (limit >= MAX_CLAIMS) return `Each check covers up to ${MAX_CLAIMS} claims; this one was over the limit.`;
+  const left = limit === 1 ? "1 claim was" : `${limit} claims were`;
+  return `It can be checked, but only ${left} left in the monthly allowance when this check started.`;
+}
+
+/** Why a statement wasn't checked, and how to get it checked. `limit`: how many claims the check
+ * could use (fewer than usual when little of the month's allowance was left). */
+export function skipInfo(c: ExtractedClaim, limit?: number | null): SkipInfo {
   // select_claims also skips checkworthy claims beyond the per-check limit; their model
   // reason ("specific historical fact") would read as if they were uncheckable.
-  if (c.checkworthy)
-    return {
-      reason: `Each check covers up to ${MAX_CLAIMS} claims; this one was over the limit.`,
-      hint: "Check it on its own.",
-    };
+  if (c.checkworthy) return { reason: overLimitReason(limit ?? MAX_CLAIMS), hint: "Check it on its own." };
   const reason = c.reason.trim() || "Not a checkable factual statement.";
   const r = reason.toLowerCase();
   let hint: string | null = null;

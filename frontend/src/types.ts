@@ -62,6 +62,8 @@ export interface ClaimResult {
   evidence: Evidence[];
   result: JuryResult;
   search?: SearchRoute; // where the sources came from; missing on older checks
+  failed?: boolean; // checking this claim failed: its "verdict" is a placeholder, never show it
+  cached_at?: string | null; // the result was reused from an earlier check made at this time
 }
 
 export interface TraceEntry {
@@ -77,7 +79,10 @@ export interface Totals {
   model_calls?: number;
   input_tokens?: number;
   output_tokens?: number;
-  cost_usd?: number;
+  search_credits?: number;
+  model_cost_usd?: number | null;
+  search_cost_usd?: number | null; // missing on older checks: their cost_usd is the models only
+  cost_usd?: number | null; // null: the price is not known
   duration_s?: number;
 }
 
@@ -94,12 +99,15 @@ export interface CheckRecord {
   trace: TraceEntry[];
   totals: Totals;
   error: string | null;
+  claim_limit?: number | null; // claims this check could use; missing on older checks
+  claims_counted?: number | null; // claims it used once finished
 }
 
 export interface CheckRequest {
   text?: string;
   url?: string;
   mode?: SearchMode; // news search mode; the server ignores it when news search is off
+  fresh?: boolean; // ignore recent results and search again
 }
 
 export interface Example {
@@ -113,6 +121,71 @@ export interface Health {
   models: { fast: string; judge: string };
   version: string;
   news_search?: boolean; // the server has a news API configured (Auto / News modes)
+  news_provider?: "" | "tavily" | "gdelt" | "gnews" | "newsdata";
+  accounts?: boolean;
+  billing?: boolean;
+  email?: boolean; // the server can send email (confirmation and password reset links)
+}
+
+// ---- accounts, plans and billing ----
+export interface Plan {
+  id: string;
+  name: string;
+  price_usd: number; // per month, before tax
+  monthly_claims: number;
+  daily_checks: number;
+  rate_per_minute: number;
+  api_keys: number;
+}
+
+export interface PlanList {
+  billing: boolean;
+  plans: Plan[];
+  paddle: { environment: "sandbox" | "production"; client_token: string } | null;
+}
+
+export interface Usage {
+  month: string; // YYYY-MM
+  claims_used: number;
+  claims_remaining: number;
+  claims_reset_at: string;
+  checks_today: number;
+  checks_remaining_today: number;
+}
+
+export interface Subscription {
+  status: "active" | "trialing" | "past_due" | "paused" | "canceled";
+  plan_id: string;
+  period_end: string | null;
+  ends_at: string | null; // set: the plan was cancelled and stops on this date
+}
+
+/** GET /api/me for someone who is signed in. */
+export interface Me {
+  user: { email: string; created_at: string };
+  plan: Plan;
+  usage: Usage;
+  subscription: Subscription | null;
+}
+
+export interface HistoryItem {
+  id: string;
+  created_at: string;
+  status: CheckStatus;
+  input_type: "text" | "url";
+  input_preview: string;
+  labels: Label[];
+}
+
+export interface AccountKey {
+  id: string;
+  name: string;
+  prefix: string;
+  created_at: string;
+}
+
+export interface CreatedAccountKey extends AccountKey {
+  key: string; // the full key; returned once, never again
 }
 
 // Benchmark file (eval/results/latest.json) is written in Phase 4; the shape is loose until then.
@@ -130,7 +203,7 @@ export type CheckEvent =
   | { type: "verdicts_drafted"; claim_id: number; draft_label: Label; jury_label: Label; agreed: boolean }
   | { type: "debate_started"; claim_id: number; queries: string[] }
   | { type: "recheck_started"; claim_id: number; queries: string[] }
-  | { type: "claim_done"; claim_id: number; final: Verdict; agreed: boolean; debated: boolean; rechecked?: boolean }
+  | { type: "claim_done"; claim_id: number; final: Verdict; agreed: boolean; debated: boolean; rechecked?: boolean; cached_at?: string | null }
   | ({ type: "model_call" } & TraceEntry)
   | { type: "done"; totals: Totals }
   | { type: "ping" } // keep-alive, every few seconds
@@ -145,7 +218,10 @@ export interface AdminKey {
   revoked_at: string | null;
   rate_per_minute: number;
   daily_quota: number;
+  monthly_claims?: number | null; // null: counted, not limited
+  user_id?: string | null; // the account it belongs to: that account's plan sets its limits
   used_today?: number; // list only
+  claims_this_month?: number; // list only; keys of one account share its count
 }
 
 export interface CreatedKey extends AdminKey {
@@ -156,4 +232,12 @@ export interface NewKey {
   name: string;
   rate_per_minute?: number;
   daily_quota?: number;
+  monthly_claims?: number;
+}
+
+export interface AdminUsage {
+  month: string;
+  claims: number;
+  cost_usd: number;
+  owners: { owner: string; claims: number; cached: number; cost_usd: number }[];
 }

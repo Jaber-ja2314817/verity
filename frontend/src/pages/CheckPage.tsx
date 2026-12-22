@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
+import CheckAgain from "../components/CheckAgain";
 import ClaimCard, { ClaimSkeleton } from "../components/ClaimCard";
 import ProgressStepper from "../components/ProgressStepper";
 import ShareButton from "../components/ShareButton";
 import TracePanel from "../components/TracePanel";
-import VerdictBadge from "../components/VerdictBadge";
+import VerdictBadge, { FailedBadge } from "../components/VerdictBadge";
 import { juryModels, skipInfo } from "../lib/claims";
 import { formatDate, formatSeconds, fullInput } from "../lib/format";
 import { currentStep, useCheck } from "../lib/useCheck";
@@ -88,7 +89,7 @@ function Summary({ claims }: { claims: ClaimResult[] }) {
           <li key={c.id}>
             <a href={`#claim-${c.id}`} className="group flex items-start gap-3 text-sm">
               <span className="w-[7.5rem] shrink-0">
-                <VerdictBadge label={c.result.final.label} size="sm" />
+                {c.failed ? <FailedBadge size="sm" /> : <VerdictBadge label={c.result.final.label} size="sm" />}
               </span>
               <span className="min-w-0 line-clamp-2 font-serif text-[15px] leading-snug group-hover:underline group-hover:decoration-line group-hover:underline-offset-4">
                 {c.text}
@@ -101,7 +102,7 @@ function Summary({ claims }: { claims: ClaimResult[] }) {
   );
 }
 
-function Skipped({ claims }: { claims: ExtractedClaim[] }) {
+function Skipped({ claims, limit }: { claims: ExtractedClaim[]; limit?: number | null }) {
   return (
     <section aria-labelledby="skipped-heading" className="rounded-2xl border border-line bg-surface px-5 py-4 sm:px-6">
       <h2 id="skipped-heading" className="text-sm font-medium">
@@ -109,7 +110,7 @@ function Skipped({ claims }: { claims: ExtractedClaim[] }) {
       </h2>
       <ul className="mt-3 space-y-4">
         {claims.map((c) => {
-          const info = skipInfo(c);
+          const info = skipInfo(c, limit);
           return (
             <li key={c.id} className="text-sm">
               <p className="font-serif">“{c.text}”</p>
@@ -172,6 +173,8 @@ function CheckView({ id }: { id: string }) {
   const failed = record.status === "error" || (progress.finished && !!progress.message && !done);
   const running = !done && !failed;
   const claims = [...record.claims].sort((a, b) => a.id - b.id);
+  const failedClaims = claims.filter((c) => c.failed).length;
+  const checked = claims.length - failedClaims;
   const finishedIds = new Set(claims.map((c) => c.id));
   const pending = progress.claims.filter((c) => !finishedIds.has(c.id));
   const trace = record.trace.length ? record.trace : progress.trace;
@@ -211,12 +214,15 @@ function CheckView({ id }: { id: string }) {
       {done && (
         <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm text-muted">
-            {claims.length === 0 ? "No claims" : `${claims.length} claim${claims.length === 1 ? "" : "s"}`} checked
+            {checked === 0 ? "No claims" : `${checked} claim${checked === 1 ? "" : "s"}`} checked
             {totals?.duration_s !== undefined && ` in ${formatSeconds(totals.duration_s)}`}
+            {failedClaims > 0 && `, ${failedClaims} failed`}
           </p>
           <ShareButton record={record} />
         </div>
       )}
+
+      {done && <CheckAgain claims={claims} input={retry} />}
 
       {done && claims.length > 1 && <Summary claims={claims} />}
 
@@ -247,13 +253,13 @@ function CheckView({ id }: { id: string }) {
 
       {record.skipped_claims.length > 0 && (
         <div className="mt-8">
-          <Skipped claims={record.skipped_claims} />
+          <Skipped claims={record.skipped_claims} limit={record.claim_limit} />
         </div>
       )}
 
       {(trace.length > 0 || done) && (
         <div className="mt-8">
-          <TracePanel trace={trace} totals={totals} />
+          <TracePanel trace={trace} totals={totals} finished={!running} />
         </div>
       )}
     </div>

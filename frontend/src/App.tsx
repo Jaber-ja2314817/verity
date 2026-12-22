@@ -1,50 +1,22 @@
 import { useEffect } from "react";
-import { Link, NavLink, Route, Routes, useLocation, useNavigationType } from "react-router-dom";
+import { Route, Routes, useLocation, useNavigationType } from "react-router-dom";
 import Footer from "./components/Footer";
+import Header from "./components/Header";
+import Account from "./pages/Account";
 import Admin from "./pages/Admin";
 import Benchmark from "./pages/Benchmark";
 import CheckPage from "./pages/CheckPage";
+import Checkout from "./pages/Checkout";
 import Developers from "./pages/Developers";
+import ForgotPassword from "./pages/ForgotPassword";
 import Home from "./pages/Home";
 import HowItWorks from "./pages/HowItWorks";
+import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
-
-function Header() {
-  const nav = ({ isActive }: { isActive: boolean }) =>
-    `transition-colors ${isActive ? "text-accent" : "text-muted hover:text-ink"}`;
-  return (
-    <header className="mx-auto w-full max-w-[60rem] px-4 pt-8 sm:px-12">
-      <div className="flex items-center justify-between gap-6 border-b border-rule/80 pb-5">
-        <Link to="/" className="flex items-center gap-6">
-          <span className="font-serif text-[2.3rem] font-light leading-none tracking-[-0.02em]">verity.</span>
-          <span aria-hidden className="hidden h-10 w-px bg-line sm:block" />
-          <span className="hidden text-[13px] leading-snug text-muted sm:block">
-            An evidence
-            <br />
-            investigation desk
-          </span>
-        </Link>
-        <nav aria-label="Main" className="eyebrow flex shrink-0 gap-2 whitespace-nowrap text-muted">
-          <NavLink to="/how-it-works" className={nav}>
-            How it works
-          </NavLink>
-          <span aria-hidden>/</span>
-          <NavLink to="/benchmark" className={nav}>
-            Benchmark
-          </NavLink>
-          <span aria-hidden>/</span>
-          <NavLink to="/developers" className={nav}>
-            API
-          </NavLink>
-        </nav>
-      </div>
-      <div className="eyebrow flex justify-between gap-4 pt-3 text-muted">
-        <p>Question carefully. Follow the evidence.</p>
-        <p className="hidden sm:block">Evidence desk · Two-model jury</p>
-      </div>
-    </header>
-  );
-}
+import Pricing from "./pages/Pricing";
+import ResetPassword from "./pages/ResetPassword";
+import Signup from "./pages/Signup";
+import VerifyEmail from "./pages/VerifyEmail";
 
 /** BrowserRouter keeps the old scroll position on navigation; start new pages at the top. */
 function ScrollToTop() {
@@ -75,6 +47,14 @@ export default function App() {
           <Route path="/benchmark" element={<Benchmark />} />
           <Route path="/developers" element={<Developers />} />
           <Route path="/admin" element={<Admin />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/signup" element={<Signup />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/verify-email" element={<VerifyEmail />} />
+          <Route path="/account" element={<Account />} />
+          <Route path="/pricing" element={<Pricing />} />
+          <Route path="/checkout" element={<Checkout />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>

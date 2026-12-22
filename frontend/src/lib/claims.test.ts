@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { confidenceLevel, juryModels, juryOutcome, phrasingHint, skipInfo } from "./claims";
+import { claimState, confidenceLevel, juryModels, juryOutcome, phrasingHint, skipInfo } from "./claims";
 import type { Verdict } from "../types";
 
 const v = (label: Verdict["label"], explanation = "e"): Verdict => ({
@@ -17,6 +17,15 @@ describe("juryOutcome", () => {
   });
 });
 
+describe("claimState", () => {
+  it("never treats a failed claim as a verdict", () => {
+    expect(claimState({})).toBe("checked"); // stored before these fields existed
+    expect(claimState({ failed: false, cached_at: null })).toBe("checked");
+    expect(claimState({ cached_at: "2026-12-20T14:12:00Z" })).toBe("reused");
+    expect(claimState({ failed: true, cached_at: null })).toBe("failed");
+  });
+});
+
 describe("confidenceLevel", () => {
   it("buckets confidence", () => {
     expect(confidenceLevel(95)).toBe("high");
@@ -31,6 +40,13 @@ describe("skipInfo", () => {
     const s = skipInfo({ id: 5, text: "x", checkworthy: true, reason: "Specific historical fact" });
     expect(s.reason).toContain("up to 3 claims");
     expect(s.hint).toBe("Check it on its own.");
+    expect(skipInfo({ id: 5, text: "x", checkworthy: true, reason: "" }, 3)).toEqual(s);
+  });
+  it("says when fewer claims were left than a check covers", () => {
+    const claim = { id: 5, text: "x", checkworthy: true, reason: "Specific historical fact" };
+    expect(skipInfo(claim, 1).reason).toContain("only 1 claim was left");
+    expect(skipInfo(claim, 2).reason).toContain("only 2 claims were left");
+    expect(skipInfo({ ...claim, checkworthy: false, reason: "Opinion" }, 1).reason).toBe("Opinion");
   });
   it("gives an actionable hint for open questions and opinions", () => {
     expect(skipInfo({ id: 1, text: "Who won?", checkworthy: false, reason: "Open question - rephrase it as a statement" }).hint).toMatch(/instead of/);

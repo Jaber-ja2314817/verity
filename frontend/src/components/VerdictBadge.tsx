@@ -40,14 +40,23 @@ function Icon({ label }: { label: Label }) {
   }
 }
 
+type Size = "sm" | "md";
+
+const shape = (size: Size) =>
+  `inline-flex items-center gap-1.5 rounded-full border font-semibold uppercase tracking-wide ${
+    size === "sm" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-1 text-xs"
+  }`;
+
+/** In place of a verdict when checking a claim failed: it must not look like "Unverified". */
+export function FailedBadge({ size = "md" }: { size?: Size }) {
+  return <span className={`${shape(size)} border-dashed border-line text-muted`}>Failed</span>;
+}
+
 /** Verdict label with color, icon and text (never color alone). */
-export default function VerdictBadge({ label, size = "md" }: { label: Label; size?: "sm" | "md" }) {
+export default function VerdictBadge({ label, size = "md" }: { label: Label; size?: Size }) {
   const v = VERDICT[label];
-  const pad = size === "sm" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-1 text-xs";
   return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-full border font-semibold uppercase tracking-wide ${pad} ${v.text} ${v.bg} ${v.border}`}
-    >
+    <span className={`${shape(size)} ${v.text} ${v.bg} ${v.border}`}>
       <Icon label={label} />
       {v.title}
     </span>
