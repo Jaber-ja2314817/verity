@@ -2,7 +2,7 @@ VENV := .venv
 PY := $(abspath $(VENV))/bin/python
 HAS_FRONTEND := $(wildcard frontend/package.json)
 
-.PHONY: install dev test build docker eval
+.PHONY: install lock dev test build docker eval
 
 install:
 	python3.12 -m venv $(VENV)
@@ -11,6 +11,14 @@ install:
 ifneq ($(HAS_FRONTEND),)
 	cd frontend && npm ci
 endif
+
+# Re-pin every backend dependency after editing a requirements*.in file (needs uv).
+# Add UPGRADE=--upgrade to move to the newest allowed versions.
+lock:
+	cd backend && uv pip compile $(UPGRADE) --universal --python-version 3.12 \
+		--custom-compile-command "make lock" requirements.in -o requirements.txt
+	cd backend && uv pip compile $(UPGRADE) --universal --python-version 3.12 \
+		--custom-compile-command "make lock" requirements-dev.in -o requirements-dev.txt
 
 dev:
 ifneq ($(HAS_FRONTEND),)

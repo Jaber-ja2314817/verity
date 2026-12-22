@@ -331,3 +331,10 @@ def test_import_safe_without_keys(monkeypatch):
     with pytest.raises(RuntimeError, match="NEBIUS_API_KEY"):
         with TestClient(app):
             pass
+
+
+def test_app_starts_with_the_real_clients(tmp_path):
+    """No fakes: an SDK upgrade that breaks building the clients must fail here, not in
+    production. Starting makes no network calls."""
+    with TestClient(create_app(make_settings(tmp_path))) as client:
+        assert client.get("/api/health").json()["ok"] is True

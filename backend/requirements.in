@@ -1,0 +1,10 @@
+# Direct dependencies. Edit this file, then run `make lock` to update requirements.txt.
+fastapi==0.143.0
+uvicorn[standard]==0.54.0
+httpx==0.28.1  # used directly by search.py and news.py
+openai==3.31.0
+tavily-python==0.8.5
+pydantic==2.14.1
+pydantic-settings==2.15.0
+python-dotenv==1.2.4
+psycopg[binary,pool]>=3.2,<4  # Postgres (Neon); only used when DATABASE_URL is set

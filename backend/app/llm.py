@@ -6,12 +6,12 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
-import httpx
 from openai import (
     APIConnectionError,
     APIStatusError,
     AsyncOpenAI,
     RateLimitError,
+    Timeout,
 )
 from pydantic import BaseModel, ValidationError
 
@@ -28,7 +28,8 @@ MAX_TOKENS_CAP = 32768  # ceiling when a truncated reply is retried with a bigge
 MUST_CALL_SUBMIT = "You must call the submit tool with your final answer."
 # A non-streamed reply arrives in one piece, so the read timeout must cover the whole
 # generation (a long reasoning answer from the judge model). Connecting should be fast.
-REQUEST_TIMEOUT = httpx.Timeout(90.0, connect=10.0)
+# The SDK's own Timeout, not httpx's: the SDK rejects a Timeout from any other HTTP library.
+REQUEST_TIMEOUT = Timeout(90.0, connect=10.0)
 # Transient API errors (connection, timeout, 429, 5xx) are retried here, not by the SDK, so
 # the total time stays bounded: no new attempt starts after RETRY_BUDGET_S, which keeps one
 # call inside the 240 s check timeout in the common case.
