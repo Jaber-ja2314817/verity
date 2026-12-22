@@ -78,6 +78,7 @@ class _Indexed:
 
 def _word(raw: str) -> str:
     w = _SIGNS.get(raw) or unicodedata.normalize("NFKC", raw).lower().replace("i\u0307", "i")
+    w = w.replace("\u093c", "").replace("\u0901", "\u0902") or w  # फ़िल्म or फिल्म, चाँद or चांद
     if w[0].isdecimal() and not w.isascii():  # ١٢٣٤ -> 1234
         w = "".join(str(unicodedata.decimal(c, c)) for c in w.translate(_ARABIC))
     return re.sub(r",(?=\d{3}(?!\d))", "", w)  # 1,000 -> 1000; 2.5 and 2,5 stay as they are
@@ -142,9 +143,7 @@ def _replaceable(a: list[str], b: list[str], english: bool) -> bool:
         return False
     if not english:
         return all(lacks_accents(x, y) for x, y in zip(a, b, strict=True))
-    return all(
-        same_word(x, y) or ARTICLES.issuperset((x, y)) for x, y in zip(a, b, strict=True)
-    )
+    return all(same_word(x, y) or ARTICLES.issuperset((x, y)) for x, y in zip(a, b, strict=True))
 
 
 def _droppable(words: list[str], start: int, end: int, english: bool) -> bool:
@@ -273,7 +272,11 @@ def _glued(q: list[str], src: _Indexed, min_words: int) -> tuple[int, int] | Non
 
 _TICKS = "❌✗✘✖❎🚫⛔✅✔"  # in lists of myths and facts
 _SIGN_BEFORE = re.compile(rf"(?:[{_TICKS}]\ufe0f?|[<«])[^\S\n]*$")
-_SIGN_AFTER = re.compile(rf"[^\S\n]+[?؟!»;\u037e]+|[^\S\n|]*(?:\|[^\S\n]*)?[{_TICKS}]\ufe0f?")
+# After a full stop a tick belongs to what follows it on the same line, unless it is in a cell.
+_SIGN_AFTER = re.compile(
+    rf"[^\S\n]+[?؟!»;\u037e]+"
+    rf"|(?:[^\S\n]*\||(?<![.!?।])|(?=[^\w\n]*(?m:$)))[^\S\n]*[{_TICKS}]\ufe0f?"
+)
 
 
 def _display(src: _Indexed, i: int, j: int) -> str | None:
@@ -293,10 +296,11 @@ def _display(src: _Indexed, i: int, j: int) -> str | None:
     elif j - lo <= MAX_SENTENCE_WORDS:
         i = lo  # what comes first often says how to read the rest: "The minister denied that"
     text, start, end = src.text, src.spans[i][0], src.spans[j - 1][1]
-    for opening, first, last in doubted_lists(text, src.ends):
+    for opening, first, last, needed in doubted_lists(text, src.ends):
         if first <= start < last:
-            start = opening
-            if j - bisect_left(src.spans, (start, 0)) > MAX_LONG_WORDS:
+            if j - bisect_left(src.spans, (opening, 0)) <= MAX_LONG_WORDS:
+                start = opening
+            elif needed:
                 return None
     for _ in range(3):
         if start > 0 and _is_punct(text[start - 1]):

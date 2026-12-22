@@ -174,10 +174,11 @@ _IMAGE = re.compile(r"!\[[^\[\]]*\]\([^)\[]*\)")
 _LINK = re.compile(r"\[([^\[\]]*)\]\([^)\[]*\)")
 _NAV_LEFTOVER = re.compile(r"[\s*\-+|•·>#,]*")
 # Footnote marks: [[1]](https://...#cite_note-1), and [1] right after a word or a full stop. Not
-# the brackets in "paid $[15] million" or "in 196[9]".
+# the brackets in "paid $[15] million", "in 196[9]" or "found "[n]o evidence"".
 _FOOTNOTE = re.compile(
     r"\[\\?\[[^\[\]\n\\]{1,30}\\?\]\]\([^()\s\[]*(?:\([^()\s\[]*\)[^()\s\[]*)?\)"
-    r"|(?<=[^\W\d_]|[.,;:!?)\"”’%\]])\[(?:\d{1,3}|[a-z])\]"
+    r"|(?:(?<=[^\W\d_]|[.,;:!?)”’%\]])|(?<=[\w.,;:!?)%]\"))\[(?:\d{1,3}|[a-c](?=\](?!\w)))\]"
+    r"(?:\([^()\s\[]*(?:\([^()\s\[]*\)[^()\s\[]*)?(?: \"[^\"\n\[]*\")?\)|(?!\())"
 )
 
 
@@ -229,13 +230,17 @@ def _units(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     start = k = 0
     for end in [*ends, len(text)]:
-        while k < len(lists) and lists[k][2] <= start:
+        while k < len(lists) and lists[k].end <= start:
             k += 1
-        if k < len(lists) and lists[k][0] < start:  # an item of the list
-            if spans and spans[-1][1] == start and end - spans[-1][0] <= MAX_SENTENCE_CHARS:
-                spans[-1] = spans[-1][0], end
-            start = end
-            continue
+        if k < len(lists) and lists[k].opening < start:  # an item of the list
+            above = spans[-1] if spans else (start, 0)
+            joins = above[0] <= lists[k].opening and above[1] == start
+            joins = joins and end - above[0] <= MAX_SENTENCE_CHARS
+            if joins:
+                spans[-1] = above[0], end
+            if joins or lists[k].needed:
+                start = end
+                continue
         while end - start > MAX_SENTENCE_CHARS:
             cut = text.rfind(" ", start + 1, start + MAX_UNIT_CHARS)
             cut = cut if cut > start else start + MAX_UNIT_CHARS
@@ -437,7 +442,7 @@ class Search:
         cached results may not be shared between customers."""
         scope = {"scope": s} if (s := cache_scope()) else {}
         day = day_of(self.store.now())
-        blob = json.dumps({"q": query, "v": 6, "day": day, **params, **scope}, sort_keys=True)
+        blob = json.dumps({"q": query, "v": 7, "day": day, **params, **scope}, sort_keys=True)
         return hashlib.sha256(blob.encode()).hexdigest()
 
     async def search_web(self, query: str) -> list[RawResult]:

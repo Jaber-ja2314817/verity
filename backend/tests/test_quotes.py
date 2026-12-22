@@ -267,6 +267,19 @@ def test_the_whole_sentence_is_shown_also_with_short_forms_in_it():
     assert find_quote("the vaccine causes autism in children", wrapped).startswith("The agency")
 
 
+def test_a_line_break_does_not_hide_the_denial_before_it():
+    denied = "The spokesman denied on Monday that the owner of the company had met"
+    rest = "President Biden in the spring to talk about the new bridge and to pay for it."
+    page = f"{denied}\n{rest}\n\nWhat happens next"
+    assert find_quote("President Biden in the spring to talk about the bridge", page) is None
+    assert find_quote(rest, page) == f"{denied} {rest}"
+    late = "The firm says that it will not, in any of the ways that are listed in the law, " + (
+        "sell the data of\nthe people who use the site or of their friends to other firms, " * 4
+    )
+    late += "or go on to\nask the State for any help."
+    assert find_quote("ask the State for any help", late) is None
+
+
 def test_a_very_long_sentence_does_not_lose_its_negation():
     start = "evidence that the drug causes cancer in humans was found,"
     rest = " the agency said after" + " a long review of the many papers" * 20 + "."
@@ -308,6 +321,21 @@ The office will look at more videos next week and publish the result."""
         ("You cannot get the virus from\n* a mosquito that has bitten a person who is ill",
          "a mosquito that has bitten a person who is ill",
          "You cannot get the virus from * a mosquito that has bitten a person who is ill"),
+        ("(2) The licence does not extend to\n(a) the sale of beer to people under 18, or",
+         "the sale of beer to people under 18",
+         "(2) The licence does not extend to (a) the sale of beer to people under 18, or"),
+        ("- These are false:\n  1. The virus is old\n     - A doctor said so\n"
+         "  2. The virus was made by the US army\n- Wash your hands.",
+         "The virus was made by the US army",
+         "- These are false: 1. The virus is old - A doctor said so 2. The virus was made by the "
+         "US army"),
+        ("These claims are false:\n\n 9. The virus is old\n10. The virus was made by the US army",
+         "The virus was made by the US army",
+         "These claims are false: 9. The virus is old 10. The virus was made by the US army"),
+        ("These claims are false:\n\n1.\tThe virus is old.\n\n\tA doctor said so.\n\n"
+         "2.\tThe virus was made by the US army.", "The virus was made by the US army",
+         "These claims are false: 1. The virus is old. A doctor said so. 2. The virus was made by "
+         "the US army."),
         ("The office gives this advice:\n- Wash your hands often with soap and hot water",
          "Wash your hands often with soap and hot water",
          "Wash your hands often with soap and hot water"),
@@ -320,11 +348,67 @@ def test_an_item_of_a_list_is_shown_with_the_line_that_calls_it_false(source, qu
     assert find_quote(quote, source) == shown
 
 
-def test_an_item_far_down_a_list_of_false_claims_is_not_shown():
-    items = "".join(f"\n- The vaccine number {i} makes all of the people ill" for i in range(40))
-    source = f"These claims about the vaccines are false:{items}"
+ITEMS = "".join(f"\n- The vaccine number {i} makes all of the people ill" for i in range(40))
+
+
+@pytest.mark.parametrize(
+    "opening, shown_far_down",
+    [
+        ("These claims about the vaccines are false:", False),
+        ("## Myths about the vaccines", False),
+        ("The following is not true:", False),
+        ("Scientists do not know whether:", False),
+        ("The man goes on to claim that:", False),
+        ("There is no 5G network in these places where people fell ill:", False),
+        ("# 40 facts you probably didn't know about the vaccines", True),
+        ("## Why this vaccine is not like the others", True),
+        ("## How to claim for the harm done by a vaccine", True),
+        ("Annex II to Regulation (EU) No 1169/2011 says this:", True),
+        ("The agency has to act without undue delay in these cases:", True),
+    ],
+)
+def test_an_item_far_down_a_list_of_false_claims_is_not_shown(opening, shown_far_down):
+    source = opening + ITEMS
     assert find_quote("The vaccine number 3 makes all of the people ill", source) is not None
-    assert find_quote("The vaccine number 30 makes all of the people ill", source) is None
+    far = find_quote("The vaccine number 30 makes all of the people ill", source)
+    assert far == ("The vaccine number 30 makes all of the people ill" if shown_far_down else None)
+
+
+def test_a_list_of_false_claims_inside_another_list():
+    source = f"# Why you should not worry{ITEMS}\n- These are false:\n  - The army made the virus"
+    assert find_quote("The army made the virus", source, min_words=5) is None
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # the list ends at the next numbered paragraph, at a line that is less indented, ...
+        "1. The rule does not apply to:\n(a) books from the state library\n(b) papers\n2. {}",
+        "    It did not sell these:\n\n    - the old mill\n    - the farm\n\n    {}",
+        "1. You should not come if you have:\n   - a fever\n   - a cough\n2. {}",
+        # ... and an item that ends in a comma does not open a new one
+        "(3) An operator shall—\n(a) keep no other notice near it,\n(b) show the licence.\n(4) {}",
+    ],
+)
+def test_the_text_after_a_list_does_not_belong_to_it(source):
+    text = "The owner of the company pays a fine of 500 euros."
+    assert find_quote(text, source.format(text)) in (text, f"(4) {text}")
+
+
+HEADLINES = """Senate leaders say no deal on Ukraine aid before the new year
+Fed holds interest rates steady and signals three cuts in 2024
+Harvard president will not resign over antisemitism testimony
+Israel says it does not want to govern Gaza after the war
+FDA denies request to ban certain hair-straightening chemicals
+Inflation steigt im Mai auf den höchsten Stand seit fast 50 Jahren
+Volkswagen baut in Wolfsburg 4000 Stellen in der Verwaltung ab
+Zahl der Arbeitslosen sinkt im November auf 2,6 Millionen Menschen"""
+
+
+@pytest.mark.parametrize("lines", [HEADLINES, HEADLINES[-196:], HEADLINES * 3])
+def test_each_line_of_a_list_of_headlines_is_a_quote_of_its_own(lines):
+    for line in HEADLINES.splitlines()[-3:]:
+        assert find_quote(line, lines) == line
 
 
 @pytest.mark.parametrize(
@@ -340,6 +424,8 @@ def test_an_item_far_down_a_list_of_false_claims_is_not_shown():
 def test_a_sign_with_a_space_before_or_after_it_is_shown(source):
     words = source.strip("❌<?» ").rstrip(".")
     assert find_quote(words, f"{source}\n\nMore text.") == source
+    myth = "Garlic protects you from the new virus."
+    assert find_quote(myth, f"❌ {myth} ✅ Garlic is healthy.") == f"❌ {myth}"
     row = "| Drink bleach once a day to kill the virus in your body | ❌ |"
     assert "❌" in find_quote("Drink bleach once a day to kill the virus in your body", row)
 
@@ -369,6 +455,9 @@ def test_a_hindi_sentence_is_shown_with_its_not_at_the_end():
     quote = "कोरोना की वैक्सीन लगवाने से महिलाओं और पुरुषों में बांझपन की समस्या हो जाती है"
     assert find_quote(quote, f"{source} यह दूसरा वाक्य है।") == source
     assert find_quote(quote.replace("जाती", "जाता"), source) is None
+    source = "फ़िल्म अभिनेता ने कहा कि चाँद पर पहुँचने वाला भारत दुनिया का चौथा देश है।"
+    quote = "फिल्म अभिनेता ने कहा कि चांद पर पहुंचने वाला भारत दुनिया का चौथा देश है।"
+    assert find_quote(quote, source) == source
 
 
 def test_of_two_similar_sentences_the_closer_one_is_shown():

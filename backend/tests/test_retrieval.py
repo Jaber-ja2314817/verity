@@ -80,8 +80,16 @@ def test_clean_markdown_drops_footnote_marks_only():
     url = "https://en.wikipedia.org/wiki/Tower_(Paris)#cite_note-1"
     page = f"It was built in 1889.[1] It[a] is high.[[2]]({url}) It is old.[\\[3\\]]({url})"
     assert clean_markdown(page) == "It was built in 1889. It is high. It is old."
-    kept = "He paid $[15] million in 196[9] to [one] man [2] there."
-    assert clean_markdown(kept) == kept
+    linked = "It was built in 1889.[1](https://a.org/w#ref-1) It is \"high.\"[2](https://a.org/w)"
+    assert clean_markdown(linked) == 'It was built in 1889. It is "high."'
+    titled = 'It was built in 1889.[1](https://a.org/#n-1 "See Smith (1950), p. 12.") It is high.'
+    assert clean_markdown(titled) == "It was built in 1889. It is high."
+    for kept in (
+        "He paid $[15] million in 196[9] to [one] man [2] there.",
+        'It found "[n]o evidence that the vote was changed" and "[a]ll was well".',
+        'She said she "want[s] to see it" and that ("[20] per cent" of them) were ill.',
+    ):
+        assert clean_markdown(kept) == kept
 
 
 def test_a_long_sentence_keeps_its_beginning():
@@ -101,6 +109,13 @@ def test_an_item_of_a_list_of_false_claims_keeps_the_opening_line(many):
     out = select_passages(f"{page}\nMore news tomorrow.", claim, 2500)
     assert ("microchip" in out) == (many == 2)  # too far away from the opening line: left out
     assert "microchip" not in out or "The following claims are all false:" in out
+
+
+def test_a_heading_with_a_not_does_not_hide_its_list():
+    items = [f"- The bridge in town number {i} was built after the storm\n" for i in range(60)]
+    items.insert(50, "- The copy of the tower in Las Vegas opened in 1999\n")
+    page = "# Why these bridges are not like the others\n\n" + "".join(items)
+    assert "Las Vegas opened in 1999" in select_passages(page, "The Las Vegas tower opened", 2500)
 
 
 def test_runs_of_spaces_do_not_break_the_budget():

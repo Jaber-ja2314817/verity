@@ -72,7 +72,7 @@ def test_sentences(text, sentences):
 
 def test_a_hostile_page_takes_no_time():
     start = time.perf_counter()
-    for piece in ("\n", ". ", "a.\n", ".", "5. ", "? a", ".[1]", "no:\n- a\n", "a that\nb "):
-        page = piece * (200_000 // len(piece))
+    for piece in ("\n", ". ", "a.\n", ".", "5. ", "? a", ".[1]", "no:\n- a\n", "a that\nb ", " "):
+        page = "The claims are false:\n" + piece * (200_000 // len(piece))
         doubted_lists(page, sentence_ends(page))
     assert time.perf_counter() - start < 4
