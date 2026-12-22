@@ -68,7 +68,14 @@ and uses only NVIDIA Nemotron models: `nvidia/Nemotron-3_5-Lightning`, with
   asking for "the one fact that would surprise someone who knows only the claim", helped.
 - 2026-12-22, Lightning, reasoning off: it copied the example from the prompt for search queries into
   the queries for other claims (a query about burglaries for a claim about road deaths). Without an
-  example, and with a field for its own thought before the queries, it stopped.
+  example it stopped.
+- 2026-12-22, Lightning, reasoning off: one more text field at the start of a tool call made it worse
+  at the yes/no fields at the end. With a field for its own thought before the search queries, it
+  noticed that a claim is about a recent event in 58% of 48 answers, not in 94%.
+- 2026-12-22, Lightning, reasoning off: several long text fields in the claim's language (Arabic,
+  Hindi, Japanese and others) in one tool call. In 3 of 112 answers the model stopped filling in
+  fields; one, for a Hindi claim, ran into `max_tokens` again after the repair. With only the
+  explanation in that language and the other fields in English: 0 of 224.
 - 2026-10-17, Lightning, reasoning on (the default): reasoning for an 8-source evidence prompt used
   about 3,600–4,100 of 4,096 output tokens before the forced `submit` tool call, so calls were often
   cut off (`finish_reason=length`). `enable_thinking: false` fixed it: 455 tokens and 1.8 s instead

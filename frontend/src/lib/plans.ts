@@ -221,5 +221,5 @@ export function refusalOffer(
   if (e.retryAfter !== undefined && e.retryAfter <= 60) return null;
   const { claims_remaining, checks_remaining_today } = site.me.usage;
   const nothingLeft = claims_remaining <= 0 || checks_remaining_today <= 0;
-  return site.billing && nothingLeft ? "plans" : null;
+  return site.billing && nothingLeft && !site.me.largest_plan ? "plans" : null;
 }

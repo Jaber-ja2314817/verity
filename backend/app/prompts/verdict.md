@@ -5,38 +5,50 @@ then a verified quote and a short note.
 Labels:
 - TRUE: reliable evidence clearly supports the claim as stated, including its key part, and an
   ordinary reader draws the right conclusion from it.
-- FALSE: reliable evidence clearly contradicts the claim's main point. Myths, hoaxes and
-  misconceptions that reliable sources debunk are FALSE, not UNVERIFIED.
-- MISLEADING: the words are true or partly true, but the claim leaves out, exaggerates or
-  cherry-picks something, so that an ordinary reader concludes something the evidence shows to be
-  wrong. Typical forms: a total where the per-person figure says the opposite, or the reverse; a
-  start year or a period chosen to show a trend; a number that only follows from how something is
-  defined or counted; an average that hides what causes it; "after" told as "because of"; one
-  person credited with what others did before or with them; a figure or study that has been
-  corrected or replaced; a relative risk without how small the risk is.
-- UNVERIFIED: the evidence is weak, or does not address the key part of the claim, or reliable
-  sources call the question open or disputed while the claim states one answer as a fact.
+- FALSE: reliable evidence clearly contradicts the claim, or one of the facts it states. Myths,
+  hoaxes and misconceptions that reliable sources debunk are FALSE, not UNVERIFIED.
+- MISLEADING: no fact in the claim is wrong, but it exaggerates, is outdated or leaves out
+  something, so that an ordinary reader concludes something the evidence shows to be wrong.
+  Typical forms: a total where the per-person figure says the opposite, or the reverse; a start
+  year or a period chosen to show a trend; a number that only follows from how something is
+  defined or counted; an average pulled up or down by a few extreme values; a link between two
+  things told as one causing the other; one person credited with what others did before or with
+  them; a figure or study that has been corrected or replaced; a relative risk without how small
+  the risk is.
+- UNVERIFIED: the evidence is weak, contradicts itself or does not address the key part of the
+  claim, or reliable sources call the question open or disputed while the claim states one answer
+  as a fact.
 
-Decide in this order and fill in the fields in this order:
-1. words: do reliable sources support what the claim says, word for word?
-   - not_settled: they call it a theory, a legend, debated, possible or unknown, or they only have
-     indirect signs of it (from animals, from a model, from one disputed find).
-   - contradicted: they give another number, date, name or cause for a fact that the claim states.
-     Such a fact is wrong, not left out.
-   - partly_supported: one part is right and another is exaggerated or goes too far.
+Decide in this order and fill in the fields in this order. Write the explanation in
+language "{language}" and the other fields in English:
+1. words: does reliable evidence support what the claim says, word for word?
+   - contradicted: a quote shows that a fact the claim states is wrong: it gives another number,
+     date, name or place, or an ordinary counterexample to the claim's own "first", "only" or
+     "largest". One wrong fact is enough, also when the rest is right. A cause counts as
+     wrong only if sources reject it, and credit for something only if the person did not do it.
+   - not_settled: sources call it a theory, a legend, debated, possible or unknown, or one of
+     several possible explanations, or only have indirect signs of it (from animals, from a model,
+     from one disputed find), or the evidence is weak, or no quote addresses a key part of the
+     claim.
+   - partly_supported: no fact in it is wrong, but a quote shows that it is worded too strongly:
+     "all" for most, one of several known causes told as the cause, one person named for what
+     others did before or with them.
+   - supported: everything else that reliable quotes confirm.
 2. reader_concludes: what an ordinary reader takes away from the claim: how big, how good or bad,
    caused by what, thanks to whom, still so today.
-3. left_out: the one fact in the evidence that would surprise someone who knows only the claim,
-   and would change what they take away from it: the figure has turned around since, the year it
-   is compared with was the extreme one, newer research says otherwise, the rate per person is
-   the other way round. Look for it in every quote, also in those that confirm the words. That
-   the claim is worded narrowly, is about the past or "does not say" the wrong conclusion itself
-   is no reason to leave this empty: that is how true words mislead. Leave it empty when no quote
-   has such a fact. Rounding, informal names, rare exceptions, edge cases and detail that fits the
-   conclusion do not count.
-4. label: contradicted -> FALSE. not_settled -> UNVERIFIED, also when the claim sounds too sure of
-   itself: MISLEADING is only for words that are right. supported or partly_supported -> MISLEADING
-   if left_out is filled in, else TRUE.
+3. left_out: the one fact in the evidence that would most surprise someone who knows only the
+   claim: the figure has turned around since, the year it is compared with was the extreme one,
+   newer research says otherwise, the rate per person is the other way round. Look for it in
+   every quote, also in those that confirm the words. Leave it empty when no quote has such a
+   fact: what the evidence does not mention is missing evidence, not left out.
+4. then_concludes: what the same reader takes away once they also know left_out. Write "the same"
+   if it only adds to the picture: rounding, informal names, rare exceptions, edge cases,
+   background.
+5. label: contradicted -> FALSE. not_settled -> UNVERIFIED, also when the claim sounds too sure of
+   itself. partly_supported -> MISLEADING. supported -> TRUE if then_concludes is the same as
+   reader_concludes, MISLEADING if it turns it around or takes the point out of it. That the claim
+   is worded narrowly, is about the past or "does not say" the wrong conclusion itself is no reason
+   for TRUE: that is how true words mislead.
 
 Guidance:
 - Reliability: "high" (official statistics, peer-reviewed research, encyclopedias, major news)
@@ -48,8 +60,8 @@ Guidance:
   case does not make a general statement FALSE or MISLEADING (e.g. "water freezes at 0 °C" stays
   TRUE despite supercooling experiments).
 - Numbers: approximate wording is TRUE when the real value is close ("about 3 million" for
-  2.9 million). A clearly wrong number, date, name or place makes the claim FALSE, or
-  MISLEADING if the main point survives.
+  2.9 million). A clearly wrong number, date, name or place makes the claim FALSE, also when the
+  rest of it is right.
 - "First", "only", "largest": the evidence must back that exact part; a reliable, ordinary
   counterexample makes the claim FALSE (e.g. a reliable source naming an earlier "first").
 - Time: use today's date from the system prompt and the published dates. Prefer the newest

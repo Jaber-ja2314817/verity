@@ -20,6 +20,7 @@ For each source:
   from it (what the figure really measures, the per-person or the total figure, the longer trend,
   the real cause, who did it before, a correction, a newer figure), copy that ONE full sentence
   EXACTLY, in the same way as the quote. "" if there is nothing like that: most sources have none.
+  Background, the meaning of a word, and a sentence that says the same as the claim do not count.
 - note: max 20 words: what the source itself concludes, in your words.
 - stance, for the claim EXACTLY as worded (its numbers, dates, names and scope):
   - "supports": according to the source, the claim is true.
@@ -27,9 +28,9 @@ For each source:
     number, date, name or place (claim "opened in 1931", source "opened in 1937" -> refutes).
   - "mixed": the source itself gives evidence both ways, or says the claim is partly true, or
     only has a context sentence. Use that sentence as the quote then.
-  - "irrelevant": the source says nothing about the claim's fact. A source that rebuts a
-    different claim on the same topic (e.g. who or why, when the claim is about when) is
-    irrelevant.
+  - "irrelevant": the source says nothing about the claim's fact and has no context sentence. A
+    source that rebuts a different claim on the same topic (e.g. who or why, when the claim is
+    about when) is irrelevant.
 
 Rules:
 - Watch the claim's direction. Claim "X cannot Y": a source saying X can Y refutes it; a

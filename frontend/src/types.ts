@@ -168,6 +168,7 @@ export interface Subscription {
 export interface Me {
   user: { email: string; created_at: string };
   plan: Plan;
+  largest_plan: boolean; // no plan has more claims
   usage: Usage;
   subscription: Subscription | null;
 }

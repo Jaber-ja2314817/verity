@@ -84,6 +84,7 @@ def verdict(label: str, conf: int = 80, cited=(1,), missing=()) -> VerdictAnswer
         words="supported",
         reader_concludes="r",
         left_out="",
+        then_concludes="the same",
         label=label,
         confidence=conf,
         explanation=f"{label} because",
@@ -518,6 +519,21 @@ async def test_plan_queries_dedupes_and_passes_year(deps, fake_llm, fake_search)
     assert [q.query for q in rec.claims[0].queries] == ["Great Wall", "q3", "Wall"]
     plan_call = next(c for c in fake_llm.calls if c["step"] == "plan_queries[claim 1]")
     assert "the year 2026" in plan_call["user"] and "{" not in plan_call["user"]
+
+
+async def test_what_the_claim_leaves_out_is_searched_before_debunks(deps, fake_llm, fake_search):
+    """News search and small query limits take only the first queries."""
+    deps.settings.queries_per_claim = 2
+    planned = [("a", "neutral"), ("b", "refute"), ("c", "context")]
+    fake_llm.queue("extract_claims", ClaimExtraction(language="en", claims=[claim(1, "Wall")]))
+    fake_llm.queue(
+        "plan_queries[claim 1]",
+        QueryPlan(queries=[PlannedQuery(query=q, intent=i) for q, i in planned]),
+    )
+
+    rec = await run(deps)
+
+    assert [q.query for q in rec.claims[0].queries] == ["a", "c"]
 
 
 async def test_injected_language_and_input_tags_are_neutralized(deps, fake_llm, fake_search):

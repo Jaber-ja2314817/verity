@@ -178,6 +178,7 @@ def create_account_router(get_state: Callable[[], Any]) -> APIRouter:
         return {
             "user": {"email": user.email, "created_at": user.created_at},
             "plan": plan_json(plan),
+            "largest_plan": plan.id == list(load_plans())[-1],
             "usage": {
                 "month": month_of(now),
                 "claims_used": claims,

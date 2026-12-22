@@ -51,6 +51,7 @@ RELATIVE_DATE = re.compile(
     r"\b(today|tonight|yesterday|tomorrow|now|nowadays|currently|recently|ago|so far"
     r"|(this|last|next|past|current|previous|coming) "
     r"(\w+ )?(day|night|week|weekend|month|quarter|season|year|decade|century)s?"
+    r"|on (mon|tues|wednes|thurs|fri|satur|sun)day"
     r"|(this|last|next) (spring|summer|autumn|fall|winter|\w+day))\b",
     re.IGNORECASE,
 )

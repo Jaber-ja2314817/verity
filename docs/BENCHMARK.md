@@ -44,13 +44,13 @@ Other options: `--no-stages` leaves out the evidence page run (about half the mo
 
 ## Practice claims
 
-`eval/practice/claims_practice.jsonl` has 48 claims for working on prompts: 18 misleading, 12 true, 10 unverified and 8 false. They share no topic with the three sets above. **Change prompts with these, never with the benchmark claims**, or the score only shows that Verity knows the test. A second AI labeller gave the same label without seeing the first; no person has checked them.
+`eval/practice/claims_practice.jsonl` has 47 claims for working on prompts: 18 misleading, 11 true, 10 unverified and 8 false. None of them is about the same fact as a benchmark claim. **Change prompts with these, never with the benchmark claims**, or the score only shows that Verity knows the test. A second AI labeller gave the same label without seeing the first; no person has checked them. A 48th claim, about the ozone layer, was taken out because a newer report contradicts its label.
 
 ```bash
 .venv/bin/python scripts/run_eval.py --claims eval/practice/claims_practice.jsonl --reuse-searches --no-stages
 ```
 
-The first run costs about 144 credits. A run in the next hours takes the same searches from the cache, as long as the planned queries stay the same. Results of this file are never published.
+The first run costs about 141 credits. A run in the next hours takes the same searches from the cache, as long as the planned queries stay the same. Results of this file are never published.
 
 ## Publish
 
@@ -87,7 +87,7 @@ Searching and reading happen once per claim, and both modes start from the same 
 3. The evidence page was among the sources, or a quote that pointed to the label was dropped because it is not on its page: **reading**.
 4. Anything else: **search**.
 
-This is a rule of thumb. A source we do not know could also have settled the claim, and a refuting quote does not tell FALSE from MISLEADING.
+This is a rule of thumb. A source we do not know could also have settled the claim, and a refuting quote does not tell FALSE from MISLEADING. For a MISLEADING claim the missing fact can also be in the second quote of a source that supports the claim. The rule does not count that, because many second quotes are only background, so it can blame the search for a judging mistake. The run file has all quotes, to check by hand.
 
 **The evidence page run** is the cleaner check. Verity gets the page we know to settle the claim as its only source, and cannot search. If it is right there but wrong in the normal run, search is the problem. If it is wrong in both, reading or judging is. Pages that cannot be read are left out and counted. For some claims one page does not hold the whole answer, so do not expect 100%.
 

@@ -3,10 +3,9 @@ Task: Write {n} web search queries to fact-check the claim.
   is the Burj Khalifa", not "Burj Khalifa is 900 metres tall").
 - One "refute" query that would find debunks or contrary evidence (e.g. add "fact check",
   "myth" or "false").
-- One "context" query. A claim can be true word for word and still give a wrong impression. Fill
-  in expert_would_add first: the one thing about THIS claim that an expert would add at once. For
-  a total, the rate per person; for a rise or fall, the longer trend; for a number, how it is
-  defined or counted, or a newer number; for a cause, the other causes; for one person's
+- One "context" query. A claim can be true word for word and still give a wrong impression. Think
+  first of the one thing about THIS claim that an expert would add at once. For a total, the rate per person; for a rise or fall, the longer trend; for a number, how it is
+  defined or counted, or a newer number; for a cause or a link, what else explains it; for one person's
   achievement, who did it before; for a study, its critics or a correction; for a legal or
   official status, what it does not mean. Then search for that thing by name, together with the
   claim's own subject. Leave out words like "context", "expert" and "fact check" there.

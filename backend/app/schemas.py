@@ -31,10 +31,6 @@ class PlannedQuery(BaseModel):
 
 
 class QueryPlan(BaseModel):
-    expert_would_add: str = Field(
-        default="",
-        description="What an expert on the subject would add to the claim at once, max 15 words",
-    )
     queries: list[PlannedQuery]
     time_sensitive: bool = Field(
         default=False,
@@ -89,8 +85,12 @@ class ClaimReading(BaseModel):
         description="What an ordinary reader takes away from the claim, max 20 words"
     )
     left_out: str = Field(
-        description="The fact in the evidence that would surprise someone who knows only the "
-        "claim and would change that conclusion, max 30 words. Empty if there is none"
+        description="The fact in the evidence that would most surprise someone who knows only the "
+        "claim, max 30 words. Empty if there is none"
+    )
+    then_concludes: str = Field(
+        description="What the same reader takes away once they also know left_out, max 20 words. "
+        "'the same' if that does not change"
     )
 
 

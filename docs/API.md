@@ -69,7 +69,8 @@ Up to 3 claims per check are verified.
 - `verdict` is `TRUE`, `FALSE`, `MISLEADING` or `UNVERIFIED`. **UNVERIFIED means "not enough
   reliable evidence", not false.** Show it as such.
 - `confidence` is 0 to 100. Every `quote` is verified to appear in the source page. So is `context`:
-  a second sentence from the same page with something the claim leaves out. It is often empty.
+  a second sentence from the same page that may show what the claim leaves out. It is filled in only
+  when the verdict is `MISLEADING`, and not for every source.
 - `models_agreed` is false when the two independent models disagreed and a debate round decided.
 - `search` says where the sources came from: `web`, `news` or `mixed`.
 - `checked_at` is when the claim was checked. It is earlier than `created_at` when the result was

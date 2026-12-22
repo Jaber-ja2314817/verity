@@ -271,7 +271,8 @@ async def run_mode(claim: ExtractedClaim, prep: Prepared, mode: str, step: Step)
         "agreed": agreed,
         "debated": debated,
         "evidence": [
-            {"url": e.source.url, "stance": e.stance, "verified": e.quote_verified}
+            {"url": e.source.url, "stance": e.stance, "verified": e.quote_verified,
+             "quote": e.quote, "context": e.context}
             for e in evidence
         ],
     }

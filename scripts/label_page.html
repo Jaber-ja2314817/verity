@@ -152,9 +152,9 @@
 "use strict";
 // Label texts: shortened from backend/app/prompts/verdict.md, so people and models use the same.
 const LABELS = [
-  ["TRUE", "True", "Reliable sources clearly support the claim as worded, including its key part. Normal rounding and informal names are fine."],
-  ["FALSE", "False", "Reliable sources clearly contradict it. That includes debunked myths, a clearly wrong number, date, name or place, and a claim about today that is no longer true."],
-  ["MISLEADING", "Misleading", "Partly true, but exaggerated, cherry-picked, outdated or missing context that changes what a reader would conclude. Not for small technicalities."],
+  ["TRUE", "True", "Reliable sources clearly support the claim, including its key part, and it gives an ordinary reader the right idea. Normal rounding and informal names are fine."],
+  ["FALSE", "False", "Reliable sources clearly contradict it, or one of the facts in it. That includes debunked myths, a clearly wrong number, date, name or place, and a claim about today that is no longer true."],
+  ["MISLEADING", "Misleading", "No fact in it is wrong, but it exaggerates, is outdated or leaves out something, so that an ordinary reader concludes something wrong. Not for small technicalities."],
   ["UNVERIFIED", "Unverified", "Sources are weak, contradict each other or do not settle the key part. Finding nothing about a claim does not make it false."],
   ["UNSURE", "I am not sure", "You looked it up and cannot choose between the labels above. A third person will decide."],
 ];

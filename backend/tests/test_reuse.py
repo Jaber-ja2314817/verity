@@ -180,6 +180,8 @@ async def test_a_claim_about_today_is_not_kept_when_the_day_ends_meanwhile(deps,
         ("The Great Wall is visible from space.", False),
         ("Next summer the Games are in Los Angeles.", True),
         ("The museum opened in 1998.", False),
+        ("Real Madrid beat Barcelona 3-1 on Sunday.", True),
+        ("Shops may not open on holidays.", False),
     ],
 )
 def test_words_that_depend_on_the_date(text, relative):

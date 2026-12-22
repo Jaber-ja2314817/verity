@@ -17,6 +17,7 @@ const sub = (over: Partial<Subscription> = {}): Subscription => ({
 const member = (p: Plan, subscription: Subscription | null = null, used = 12): Me => ({
   user: { email: "a@example.com", created_at: "2026-12-01T00:00:00Z" },
   plan: p,
+  largest_plan: p.id === "top",
   usage: {
     month: "2026-12", claims_used: used, claims_remaining: Math.max(0, p.monthly_claims - used),
     claims_reset_at: "2027-01-01T00:00:00+00:00", checks_today: 1, checks_remaining_today: 9,
@@ -268,6 +269,7 @@ describe("refusalOffer", () => {
   });
   it("offers nothing when only waiting helps, or nothing is for sale", () => {
     expect(refusalOffer(limit, { ...on, me: member(free, null, 3) })).toBeNull();
+    expect(refusalOffer(limit, { ...on, me: member(top, sub(), 1000) })).toBeNull(); // no larger plan
     const held = new ApiError("Running checks hold your last claims.", 429, 30);
     expect(refusalOffer(held, { ...on, me: member(free, null, 30) })).toBeNull();
     expect(refusalOffer(limit, { accounts: true, billing: false, me: member(free, null, 30) })).toBeNull();

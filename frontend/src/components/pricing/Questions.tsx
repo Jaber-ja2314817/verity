@@ -19,7 +19,7 @@ function questions(me: Me | null, billing: boolean): { q: string; a: string[]; t
       q: "What happens when my claims run out?",
       a: [
         "New checks are refused until your claims reset. Nothing extra is charged, and you can still open your earlier checks. When a check needs more claims than you have left, it checks as many as it can and skips the rest.",
-        ...(billing
+        ...(billing && !me?.largest_plan
           ? ["You can also move to a larger plan. The claims you already used this month count there too."]
           : []),
       ],

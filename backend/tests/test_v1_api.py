@@ -33,6 +33,21 @@ def source(i: int, url: str) -> Source:
                   published_date="2026-10-30", reliability="high")  # fmt: skip
 
 
+@pytest.mark.parametrize("label, shown", [("MISLEADING", "More."), ("TRUE", ""), ("FALSE", "")])
+def test_the_second_quote_is_only_given_for_misleading_claims(label, shown):
+    """The model fills it in for true claims too, often with plain background."""
+    evidence = Evidence(source=source(1, "https://a.com/x"), stance="mixed", quote="Q.",
+                        quote_verified=True, note="n", context="More.")  # fmt: skip
+    v = verdict(label)
+    result = ClaimResult(
+        id=1, text="t", queries=[], evidence=[evidence],
+        result=JuryResult(draft=v, jury=v, agreed=True, debated=False, final=v),
+    )  # fmt: skip
+    record = CheckRecord(id="a" * 12, created_at="2026-12-22T00:00:00Z", status="done",
+                         input_type="text", input_preview="t", claims=[result])  # fmt: skip
+    assert to_v1(record).claims[0].sources[0].context == shown
+
+
 async def finish(check_id, req, deps):
     """Stands in for the pipeline: completes the check with one claim and two sources."""
     record = await deps.store.get_check(check_id)

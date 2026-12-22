@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
 
 import labels as lab  # noqa: E402
 from bench import claims as cl  # noqa: E402
@@ -97,6 +98,18 @@ def test_the_page_loads_nothing_from_elsewhere():
     assert "default-src 'none'" in page
     assert not [w for w in ("src=", "href=", "@import", "url(", "fetch(") if w in page]
     assert "innerHTML" not in page
+
+
+def test_people_and_models_use_the_same_definitions():
+    """Change the label texts in the prompt and on the page together, never only one of them."""
+    prompt = " ".join((ROOT / "backend/app/prompts/verdict.md").read_text().split())
+    page = lab.TEMPLATE.read_text()
+    for same in (
+        "clearly support",
+        "one of the facts",
+        "is outdated or leaves out something, so that an ordinary reader concludes something",
+    ):
+        assert same in prompt and same in page
 
 
 def test_the_real_claims_make_a_page_without_labels(tmp_path):

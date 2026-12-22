@@ -201,6 +201,9 @@ and root `./` (`vercel.json` defines both services), and add these environment v
 Every other setting has a default (see `.env.example`). After deploying, `/api/health` should list
 both models.
 
+Versions from before 22 December 2026 cannot read checks made by newer ones. Do not let them share a
+database, for example a preview of an old branch, and keep a copy of the database if you may go back.
+
 **Docker (any container host).** `docker build -t verity .` builds one image with the frontend and
 backend. It listens on `$PORT` (default 8000) and needs the first 4 variables above. Set
 `DATABASE_URL` too, or keep `/data` on a volume. Otherwise a new container starts without the old

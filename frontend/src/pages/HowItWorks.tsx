@@ -78,11 +78,11 @@ const STAGES: Stage[] = [
 const READING: { term: string; body: string }[] = [
   {
     term: "True · False",
-    body: "Reliable, verified evidence clearly supports or contradicts the claim as an ordinary reader means it. Never given without at least one cited, verified quote.",
+    body: "Reliable, verified evidence clearly supports or contradicts the claim as an ordinary reader means it. One wrong fact is enough for False. Never given without at least one cited, verified quote.",
   },
   {
     term: "Misleading",
-    body: "The words are true or partly true, but the claim exaggerates, is outdated or leaves out something that changes what a reader would conclude. Not used for harmless technicalities.",
+    body: "No fact in the claim is wrong, but it exaggerates, is outdated or leaves out something, so that a reader concludes something wrong. Not used for harmless technicalities.",
   },
   {
     term: "Unverified",

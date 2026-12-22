@@ -7,7 +7,7 @@ from app.pipeline.verdict import (
     post_check,
     render_evidence,
 )
-from app.schemas import Evidence, Source, Verdict, VerdictAnswer
+from app.schemas import ClaimReading, Evidence, Source, Verdict, VerdictAnswer
 
 
 def ev(i: int, stance: str, reliability: str = "high", date: str | None = None) -> Evidence:
@@ -86,7 +86,8 @@ def test_render_evidence_shows_the_second_quote():
 def test_the_label_is_the_last_thing_a_model_decides():
     """The answer is written in the order of the schema, so the reasons must come first."""
     fields = list(VerdictAnswer.model_json_schema()["properties"])
-    assert fields[:4] == ["words", "reader_concludes", "left_out", "label"]
+    assert fields.index("label") == len(ClaimReading.model_fields)
+    assert fields[: fields.index("label")] == list(ClaimReading.model_fields)
 
 
 def test_label_rules_slice_of_verdict_prompt():

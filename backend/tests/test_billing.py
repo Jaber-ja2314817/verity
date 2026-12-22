@@ -494,6 +494,7 @@ def test_buying_the_largest_plan(shop):
     assert shop.paddle.requests[-1][2]["items"] == [{"price_id": "pri_3", "quantity": 1}]
     me = shop.subscribed(price="pri_3")
     assert me["plan"] == load_plans()["business"].model_dump()
+    assert me["largest_plan"] is True
     assert me["usage"]["claims_remaining"] == 4000
 
 

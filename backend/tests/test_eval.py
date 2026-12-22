@@ -52,8 +52,9 @@ def deps(tmp_path, fake_llm: FakeLLM) -> Deps:
 
 def v(label, ids=(1,), queries=()):
     return VerdictAnswer(
-        words="supported", reader_concludes="r", left_out="", label=label, confidence=80,
-        explanation="e", cited_source_ids=list(ids), missing_evidence_queries=list(queries),
+        words="supported", reader_concludes="r", left_out="", then_concludes="the same",
+        label=label, confidence=80, explanation="e", cited_source_ids=list(ids),
+        missing_evidence_queries=list(queries),
     )  # fmt: skip
 
 
@@ -93,7 +94,7 @@ async def test_single_and_jury_share_evidence(deps, fake_llm):
     assert drafts == {FAST}
     assert single["model_calls"] == 3 and jury["model_calls"] == 4
     assert single["evidence"] == [{"url": "https://a.org/x", "stance": "supports",
-                                   "verified": True}]  # fmt: skip
+                                   "verified": True, "quote": QUOTE, "context": ""}]  # fmt: skip
 
 
 async def test_records_hold_no_label(deps, fake_llm):
