@@ -4,7 +4,7 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
-from .words import same_word
+from .words import same_word, without_accents
 
 
 def normalize(s: str) -> str:
@@ -45,6 +45,7 @@ FILLER = frozenset(
 ARTICLES = frozenset("a an the this that these those".split())
 MIN_RATIO = 0.8  # token similarity between the model's quote and the source span
 MAX_NEAR_WORDS = 200  # a longer one that is no exact copy is a model that repeats itself
+MIN_NAME_LETTERS = 4  # for a name that may lose its accent: José, but not the French Où
 MAX_QUOTE_PARTS = 5  # pieces between "..." that are tried, longest first
 MAX_SENTENCE_WORDS = 50  # a match grows to its whole sentence(s) up to this many words
 
@@ -56,6 +57,7 @@ class _Indexed:
     spans: list[tuple[int, int]]
     unit: list[int]  # sentence number of each word (sentences never cross a gap)
     chunk: list[int]  # passage number of each word, between "[...]" gaps
+    names: dict[str, str]  # its names with an accent, by their form without: orban -> orbán
 
 
 def _word(raw: str) -> str:
@@ -88,7 +90,24 @@ def _index(source_text: str) -> _Indexed:
         spans=[m.span() for m in matches],
         unit=[bisect_right(cuts, m.start()) for m in matches],
         chunk=[bisect_right(chunk_cuts, m.start()) for m in matches],
+        names=_accented_names(text, matches),
     )
+
+
+def _accented_names(text: str, matches: list[re.Match[str]]) -> dict[str, str]:
+    """Models often write Orban for Orbán. A name is a capitalised word right after another word:
+    at the start of a sentence it may be any word (Würde), as it may if it also occurs without
+    the capital."""
+    names, common = {}, set()
+    for before, m in zip([None, *matches], matches, strict=False):
+        raw, word = m.group(), _word(m.group())
+        if raw[0].islower():
+            common.add(word)
+        elif before and text[before.end() : m.start()] in (" ", "-") and raw[1:].islower():
+            plain = without_accents(word)
+            if plain != word and len(raw) >= MIN_NAME_LETTERS:
+                names[plain] = word
+    return {plain: word for plain, word in names.items() if word not in common}
 
 
 def _quote_parts(quote: str) -> list[str]:
@@ -112,18 +131,20 @@ def _minor(a: list[str], b: list[str]) -> bool:
         return False
     if not a or not b:
         return FILLER.issuperset(words)
-    if len(a) == len(b) == 1:
-        return same_word(a[0], b[0]) or ARTICLES.issuperset(words)
-    return False
+    return len(a) == len(b) and all(
+        same_word(x, y) or ARTICLES.issuperset((x, y)) for x, y in zip(a, b, strict=True)
+    )
 
 
 def _similarity(q: list[str], span: list[str]) -> float:
     """Token similarity of q and span, or 0 if any difference between them is not minor."""
-    sm = SequenceMatcher(None, q, span, autojunk=False)
-    for tag, a0, a1, b0, b1 in sm.get_opcodes():
+    same = 0
+    for tag, a0, a1, b0, b1 in SequenceMatcher(None, q, span, autojunk=False).get_opcodes():
         if tag != "equal" and not _minor(q[a0:a1], span[b0:b1]):
             return 0.0
-    return sm.ratio()
+        if a1 - a0 == b1 - b0:  # equal, or each word in another spelling or form
+            same += a1 - a0
+    return 2 * same / (len(q) + len(span))
 
 
 def _exact(q: list[str], src: _Indexed) -> tuple[int, int] | None:
@@ -155,6 +176,11 @@ def _near(q: list[str], src: _Indexed, min_words: int) -> tuple[int, int] | None
             if not blocks:
                 continue
             i, j = lo + blocks[0].b, lo + blocks[-1].b + blocks[-1].size
+            # The blocks hold equal words only. The first or last word may be a variant.
+            if blocks[0].a == 1 and i > lo and same_word(q[0], src.words[i - 1]):
+                i -= 1
+            if blocks[-1].a + blocks[-1].size == len(q) - 1 and j < hi:
+                j += same_word(q[-1], src.words[j])
             score = _similarity(q, src.words[i:j]) if j - i >= min_words else 0.0
             if score > best_score:
                 best, best_score = (i, j), score
@@ -229,8 +255,9 @@ def find_quote(
     quote with "..." it also tries each piece, longest first. A quote with a number (a table
     row such as "15 April 1912 | sank") may be shorter, but must then match exactly."""
     src = _index(source_text)
+    known = set(src.words)
     for part in _quote_parts(quote):
-        q = _words(part)
+        q = [w if w in known else src.names.get(w, w) for w in _words(part)]
         has_number = any(c.isdigit() for w in q for c in w)
         if len(q) < (min_words_number if has_number else min_words):
             continue

@@ -95,8 +95,8 @@ def is_own_test_set(url: str) -> bool:
     no page of this repository, or of a copy with the same name, may be a source, and neither may
     the website, which shows checked claims."""
     url = url.lower()
-    if "github" in url and "/eval/" in url and "claims" in url:
-        return True  # a copy with another name, or in an archive
+    if "github" in url and "/eval/" in url:
+        return True  # perhaps a copy with another name, or an archived page
     parts = urlsplit(url)
     host = parts.hostname or ""
     if "github" in host:

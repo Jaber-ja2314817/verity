@@ -81,7 +81,7 @@ This is a rule of thumb. A source we do not know could also have settled the cla
 
 **The evidence page run** is the cleaner check. Verity gets the page we know to settle the claim as its only source, and cannot search. If it is right there but wrong in the normal run, search is the problem. If it is wrong in both, reading or judging is. Pages that cannot be read are left out and counted. For some claims one page does not hold the whole answer, so do not expect 100%.
 
-The claims and labels are public on GitHub. The benchmark removes every page of the repository, of copies of it with the same name and of the Verity website from the search results, so that Verity cannot read our answers. Copies on other sites would not be noticed.
+The claims and labels are public on GitHub. The benchmark removes every page of the repository, of copies of it with the same name and of the Verity website from the search results, and every GitHub page inside an `eval` folder, so that Verity cannot read our answers. Copies on other sites would not be noticed.
 
 ## Cost and time
 
