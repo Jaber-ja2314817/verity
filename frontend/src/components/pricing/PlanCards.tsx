@@ -1,7 +1,7 @@
-import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { withNext } from "../../lib/nextPath";
 import {
-  blockedReason, claimsLeftLine, downgradeText, formatPrice, num, planLimits, planMove, pricePerClaim,
+  blockedReason, claimsLeftLine, downgradeText, formatPrice, num, planLimits, planMove, pricePerClaim, yetOrNow,
 } from "../../lib/plans";
 import { button, link, outline } from "../../lib/ui";
 import type { Me, Plan } from "../../types";
@@ -13,14 +13,15 @@ function PlanAction({ plan, me, billing, look }: { plan: Plan; me: Me | null; bi
   if (move === "checkout" || move === "upgrade") return <PlanButton plan={plan} move={move} look={look} />;
   if (move === "signup")
     return (
-      <Link to={plan.price_usd > 0 ? "/signup?next=/pricing" : "/signup"} className={look}>
+      <Link to={plan.price_usd > 0 ? withNext("/signup", `/pricing?plan=${plan.id}`) : "/signup"} className={look}>
         {plan.price_usd > 0 ? `Sign up for ${plan.name}` : "Create a free account"}
       </Link>
     );
-  if (move === "unavailable") return <p className="py-2.5 text-sm text-note">Not on sale yet</p>;
+  // Texts start at the height of the words in a button, so that all cards line up.
+  if (move === "unavailable") return <p className="pt-2.5 text-sm text-note">Not on sale {yetOrNow(me)}</p>;
   if (move === "current" && me)
     return (
-      <p className="text-sm leading-relaxed">
+      <p className="pt-2 text-sm leading-relaxed">
         {claimsLeftLine(me)}{" "}
         <Link to="/account" className={link}>
           Your account
@@ -28,17 +29,23 @@ function PlanAction({ plan, me, billing, look }: { plan: Plan; me: Me | null; bi
       </p>
     );
   return (
-    <p className="text-sm leading-relaxed text-muted">
-      {move === "downgrade" && me ? downgradeText(plan, me) : blockedReason(me?.subscription ?? null)}
+    <p className="pt-2 text-sm leading-relaxed text-muted">
+      {move === "downgrade" && me ? downgradeText(plan, me, billing) : blockedReason(me?.subscription ?? null)}
     </p>
   );
 }
 
-const Tag = ({ filled = false, children }: { filled?: boolean; children: ReactNode }) => (
-  <span className={`border border-accent px-1.5 text-[11px] leading-5 ${filled ? "bg-accent text-on-accent" : "text-accent"}`}>
-    {children}
-  </span>
-);
+/** Hangs from the top edge of the card and takes no room, so nothing moves with the slider. */
+function Tag({ mine, fits }: { mine: boolean; fits: boolean }) {
+  if (!mine && !fits) return null;
+  return (
+    <span
+      className={`absolute top-0 left-5 border border-t-0 border-accent px-1.5 text-[11px] leading-5 ${fits ? "bg-accent text-on-accent" : "text-accent"}`}
+    >
+      {mine ? "Your plan" : "Cheapest that fits"}
+    </span>
+  );
+}
 
 function PlanCard({ plan, me, billing, fits }: { plan: Plan; me: Me | null; billing: boolean; fits: boolean }) {
   const perClaim = pricePerClaim(plan);
@@ -46,12 +53,11 @@ function PlanCard({ plan, me, billing, fits }: { plan: Plan; me: Me | null; bill
   return (
     // The rows are shared with the other cards, so the same facts are at the same height.
     <li
-      className={`row-span-5 grid grid-cols-[1fr_auto] grid-rows-subgrid items-baseline gap-4 p-5 transition-colors lg:row-span-6 lg:grid-cols-1 ${fits ? "bg-surface" : "bg-paper"}`}
+      className={`relative row-span-5 grid grid-cols-[1fr_auto] grid-rows-subgrid items-baseline gap-4 p-5 pt-8 transition-colors sm:max-lg:last:odd:col-span-2 lg:row-span-6 lg:grid-cols-1 ${fits ? "bg-surface" : "bg-paper"}`}
     >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <h2 className="mr-0.5 font-serif text-2xl font-light">{plan.name}</h2>
-        {fits && <Tag filled>Fits</Tag>}
-        {plan.id === me?.plan.id && <Tag>Your plan</Tag>}
+      <div>
+        <h2 className="font-serif text-2xl font-light">{plan.name}</h2>
+        <Tag mine={plan.id === me?.plan.id} fits={fits} />
       </div>
       <p className="col-span-full text-sm leading-relaxed text-muted">{plan.summary}</p>
       <p className="max-lg:col-start-2 max-lg:row-start-1 max-lg:text-right">
@@ -77,7 +83,7 @@ function PlanCard({ plan, me, billing, fits }: { plan: Plan; me: Me | null; bill
           </div>
         ))}
       </dl>
-      <div className="col-span-full">
+      <div className="col-span-full self-start">
         <PlanAction plan={plan} me={me} billing={billing} look={`${main ? button : outline} w-full px-2!`} />
       </div>
     </li>

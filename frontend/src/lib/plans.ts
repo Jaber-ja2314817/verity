@@ -34,23 +34,41 @@ export function planLimits(plan: Plan): { label: string; value: string }[] {
 
 // ---- which plan fits ----
 const STOPS_PER_PLAN = 10;
+const ROUND = [10_000, 5000, 1000, 500, 100, 50, 10, 5];
+
+/** The roundest whole number that is more than `above` and at most `upTo`: (184, 206) -> 200. */
+function roundest(above: number, upTo: number): number {
+  const multiple = (step: number) => Math.floor(upTo / step) * step;
+  return multiple(ROUND.find((step) => multiple(step) > above) ?? 1);
+}
 
 /** The numbers of claims the slider on the pricing page can stop at. Every plan gets an equal
  * part of the slider, however large it is, and its own limit is the last stop in that part. The
  * very end is Infinity: more than any plan has. */
 export function claimStops(plans: Plan[]): number[] {
   const stops: number[] = [];
-  let below = 0;
+  let from = 0;
   for (const { monthly_claims: limit } of plans) {
+    let above = from;
     for (let i = 1; i < STOPS_PER_PLAN; i++) {
-      const exact = Math.ceil(below + ((limit - below) * i) / STOPS_PER_PLAN);
-      const round = Number(exact.toPrecision(2)); // 1,105 -> 1,100
-      stops.push(round > below && round < limit ? round : exact);
+      const upTo = Math.floor(from + ((limit - from) * i) / STOPS_PER_PLAN);
+      if (upTo > above) stops.push(roundest(above, upTo)); // a very small plan has fewer stops
+      above = upTo;
     }
-    stops.push(limit);
-    below = limit;
+    if (limit > from) stops.push(limit);
+    from = limit;
   }
-  return [...new Set(stops), Infinity];
+  return [...stops, Infinity];
+}
+
+/** Where the slider starts: at the plan named in the address, or else at the visitor's own plan
+ * (the free one without an account), so nobody is steered to a dearer plan. Their own plan is no
+ * answer once its claims are used up: then it starts at the first stop above what they used. */
+export function startClaims(plans: Plan[], me: Me | null, wanted: string | null): number {
+  const named = plans.find((p) => p.id === wanted);
+  if (named) return named.monthly_claims;
+  if (me && usedUp(me)) return claimStops(plans).find((n) => n > me.usage.claims_used) ?? Infinity;
+  return (plans.find((p) => p.id === me?.plan.id) ?? plans[0]).monthly_claims;
 }
 
 const largest = (plans: Plan[]) => Math.max(...plans.map((p) => p.monthly_claims));
@@ -65,19 +83,21 @@ export function cheapestFit(plans: Plan[], claims: number): Plan | null {
   return plans.find((p) => p.monthly_claims >= claims) ?? null;
 }
 
-/** The slider's answer in words. */
-export function fitText(plans: Plan[], claims: number, billing: boolean): string {
+/** The slider's answer in words. Short, so that it stays on one line next to a moving slider. */
+export function fitText(plans: Plan[], claims: number): string {
   const plan = cheapestFit(plans, claims);
-  if (!plan) return `No plan is big enough. The largest has ${num(largest(plans))} claims a month.`;
-  if (plan.price_usd <= 0) return `The ${plan.name} plan is enough.`;
-  return `${plan.name} is the cheapest plan that fits.${billing ? "" : " It is not on sale yet."}`;
+  if (!plan) return "No plan is big enough.";
+  return plan.price_usd > 0 ? `${plan.name} is the cheapest plan that fits.` : `The ${plan.name} plan is enough.`;
 }
 
 // ---- usage ----
+/** All claims of the month are gone. Not when running checks hold some that may come back. */
+const usedUp = ({ usage }: Me) => usage.claims_remaining <= 0 && !usage.claims_held;
+
 export function claimsLeftLine(me: Me): string {
-  const { claims_remaining: left, claims_held, claims_reset_at, checks_remaining_today } = me.usage;
-  if (left <= 0 && claims_held) return "Your running checks hold your last claims this month. Some may be free again soon.";
-  if (left <= 0) return `No claims left this month. They reset on ${formatDay(claims_reset_at, true)} (UTC).`;
+  const { claims_remaining: left, claims_reset_at, checks_remaining_today } = me.usage;
+  if (usedUp(me)) return `No claims left this month. They reset on ${formatDay(claims_reset_at, true)} (UTC).`;
+  if (left <= 0) return "Your running checks hold your last claims this month. Some may be free again soon.";
   if (checks_remaining_today <= 0) return "No checks left today. They reset at 00:00 UTC.";
   return `${num(left)} of ${num(me.plan.monthly_claims)} claims left this month.`;
 }
@@ -133,24 +153,43 @@ export function planMove(plan: Plan, me: Me | null, billing: boolean): PlanMove 
   if (plan.price_usd < me.plan.price_usd) return "downgrade";
   const sub = me.subscription;
   if (!isRunning(sub)) return "checkout";
-  const steady = sub.status === "active" || sub.status === "trialing";
-  return steady && !sub.ends_at ? "upgrade" : "blocked";
+  return sub.status === "active" && !sub.ends_at ? "upgrade" : "blocked"; // what the server accepts
 }
 
 export function blockedReason(sub: Subscription | null): string {
   if (sub?.status === "past_due") return "You can change plan once the failed payment is settled.";
   if (sub?.status === "paused") return "You can change plan once your subscription is no longer paused.";
   if (sub?.ends_at) return `You can choose another plan after ${formatDay(sub.ends_at)}, when this one ends.`;
+  if (sub?.status === "trialing") return "You can change plan once your trial is over.";
   return "You can't change plan right now.";
 }
 
-/** How a member gets to a cheaper plan. */
-export function downgradeText(plan: Plan, me: Me): string {
+/** How a member gets to a cheaper plan. While billing is off nothing can be cancelled here. */
+export function downgradeText(plan: Plan, me: Me, billing: boolean): string {
   const end = isRunning(me.subscription) ? me.subscription.ends_at : null;
-  if (plan.price_usd <= 0)
-    return end ? `You return to ${plan.name} on ${formatDay(end)}.` : `You return to ${plan.name} when a cancelled plan ends.`;
+  if (plan.price_usd <= 0) {
+    if (end) return `You return to ${plan.name} on ${formatDay(end)}.`;
+    if (!billing) return `You return to ${plan.name} when ${me.plan.name} ends.`;
+    return `To return to ${plan.name}, cancel ${me.plan.name} on your account page.`;
+  }
   if (end) return `You can choose ${plan.name} after ${formatDay(end)}, when ${me.plan.name} ends.`;
-  return `To move to ${plan.name}: cancel ${me.plan.name} on your account page, keep it until the paid period ends, then choose ${plan.name}.`;
+  return `Cancel ${me.plan.name} first. You can choose ${plan.name} when it ends.`;
+}
+
+/** Billing can also be switched off after plans were sold. Those members bought theirs, so for
+ * them paid plans are not on sale "right now" instead of "yet". */
+export const yetOrNow = (me: Me | null) => (isRunning(me?.subscription ?? null) ? "right now" : "yet");
+
+/** The answer to "How do I cancel?". */
+export function cancelAnswer(me: Me | null, billing: boolean): string {
+  if (billing)
+    return "On your account page, under Manage billing, at any time. You keep the plan until the paid period ends, then your account returns to the free plan. To move to a smaller plan, cancel first and choose the smaller one after that.";
+  const sub = me?.subscription ?? null;
+  if (!isRunning(sub))
+    return "The free plan costs nothing, so there is nothing to cancel. Once paid plans are on sale, you cancel on your account page and keep the plan until the paid period ends.";
+  if (sub.ends_at)
+    return `Your subscription is already cancelled. It ends on ${formatDay(sub.ends_at)}, then your account returns to the free plan.`;
+  return "Billing is switched off on this site right now, so your subscription can't be changed or cancelled here. That does not end it.";
 }
 
 // ---- waiting for a payment to arrive ----
@@ -181,6 +220,6 @@ export function refusalOffer(
   // Running checks can hold the last claims for a moment. A bigger plan is no answer to that.
   if (e.retryAfter !== undefined && e.retryAfter <= 60) return null;
   const { claims_remaining, checks_remaining_today } = site.me.usage;
-  const usedUp = claims_remaining <= 0 || checks_remaining_today <= 0;
-  return site.billing && usedUp ? "plans" : null;
+  const nothingLeft = claims_remaining <= 0 || checks_remaining_today <= 0;
+  return site.billing && nothingLeft ? "plans" : null;
 }

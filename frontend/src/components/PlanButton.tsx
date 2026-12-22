@@ -72,7 +72,7 @@ function UpgradeButton({ plan, look }: { plan: Plan; look: string }) {
       <FormError text={error} />
       <div className="flex flex-wrap gap-3">
         <button type="button" disabled={busy} className={button} onClick={upgrade}>
-          {busy ? "Upgrading…" : `Pay ${amount} and upgrade`}
+          {busy ? "Upgrading…" : `Pay ${amount}`}
         </button>
         <button type="button" disabled={busy} className={ghost} onClick={() => setAmount(null)}>
           Not now

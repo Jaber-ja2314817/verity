@@ -44,8 +44,7 @@ body {
   text-transform: uppercase;
 }
 
-/* A range input: a thin line, filled up to --at, with a square handle like the buttons. The
-   transparent border shows where the system replaces the colours (high contrast). */
+/* A range input: a thin line, filled up to --at, with a square handle like the buttons. */
 @utility slider {
   --rest: color-mix(in srgb, var(--color-muted) 55%, var(--color-paper));
   --track: linear-gradient(to right, var(--color-accent) var(--at), var(--rest) var(--at));
@@ -68,14 +67,13 @@ body {
     width: 0.875rem;
     height: 1.75rem;
     margin-top: calc(1px - 0.875rem);
-    border: 1px solid transparent;
     background: var(--color-accent);
   }
   &::-moz-range-thumb {
     box-sizing: border-box;
     width: 0.875rem;
     height: 1.75rem;
-    border: 1px solid transparent;
+    border: 0;
     border-radius: 0;
     background: var(--color-accent);
   }
@@ -96,6 +94,13 @@ body {
   &:focus-visible::-moz-range-thumb {
     outline: 2px solid var(--color-ink);
     outline-offset: 3px;
+  }
+  /* High contrast: the system would drop the line, so it gets the system's own colours instead. */
+  @media (forced-colors: active) {
+    --color-accent: Highlight;
+    --color-ink: CanvasText;
+    --rest: CanvasText;
+    forced-color-adjust: none;
   }
 }
 

@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "../api";
 import type { Me, Plan, Subscription } from "../types";
 import {
-  awaitedFrom, blockedReason, cheapestFit, claimsLeftLine, claimsText, claimStops, deletionNote, downgradeText, fitText,
-  formatAmount, formatPrice, hasArrived, planLimits, planMove, pricePerClaim, refusalOffer, subscriptionNote,
-  usagePercent,
+  awaitedFrom, blockedReason, cancelAnswer, cheapestFit, claimsLeftLine, claimsText, claimStops, deletionNote,
+  downgradeText, fitText, formatAmount, formatPrice, hasArrived, planLimits, planMove, pricePerClaim, refusalOffer,
+  startClaims, subscriptionNote, usagePercent, yetOrNow,
 } from "./plans";
 
 const plan = (id: string, price_usd: number, monthly_claims: number): Plan => ({
@@ -42,6 +42,8 @@ describe("planMove", () => {
     [sub({ ends_at: "2027-01-20T12:00:00Z" }), /after January 20, 2027/],
     [sub({ status: "past_due" }), /failed payment/],
     [sub({ status: "paused" }), /paused/],
+    [sub({ status: "trialing" }), /once your trial is over/],
+    [sub({ status: "trialing", ends_at: "2027-01-20T12:00:00Z" }), /after January 20, 2027/],
   ])("does not start a second payment while the subscription can't change", (s, reason) => {
     expect(planMove(top, member(mid, s), true)).toBe("blocked");
     expect(blockedReason(s)).toMatch(reason);
@@ -57,13 +59,43 @@ describe("planMove", () => {
 describe("downgradeText", () => {
   it("says how to get to a cheaper plan", () => {
     const me = member(top, sub({ plan_id: "top" }));
-    expect(downgradeText(mid, me)).toMatch(/^To move to mid: cancel top .* then choose mid\.$/);
-    expect(downgradeText(free, me)).toBe("You return to free when a cancelled plan ends.");
+    expect(downgradeText(mid, me, true)).toBe("Cancel top first. You can choose mid when it ends.");
+    expect(downgradeText(free, me, true)).toBe("To return to free, cancel top on your account page.");
+  });
+  it("does not send a member to cancel while billing is off", () => {
+    expect(downgradeText(free, member(top, sub({ plan_id: "top" })), false)).toBe("You return to free when top ends.");
   });
   it("gives the day once the plan is cancelled", () => {
     const me = member(top, sub({ plan_id: "top", ends_at: "2027-01-20T12:00:00Z" }));
-    expect(downgradeText(mid, me)).toBe("You can choose mid after January 20, 2027, when top ends.");
-    expect(downgradeText(free, me)).toBe("You return to free on January 20, 2027.");
+    for (const billing of [true, false]) {
+      expect(downgradeText(mid, me, billing)).toBe("You can choose mid after January 20, 2027, when top ends.");
+      expect(downgradeText(free, me, billing)).toBe("You return to free on January 20, 2027.");
+    }
+  });
+});
+
+describe("cancelAnswer", () => {
+  it("says where to cancel, or that there is nothing to cancel", () => {
+    expect(cancelAnswer(null, true)).toMatch(/^On your account page, under Manage billing, at any time\./);
+    for (const me of [null, member(free), member(free, sub({ status: "canceled" }))])
+      expect(cancelAnswer(me, false)).toMatch(/nothing to cancel/);
+  });
+  it.each(["active", "trialing", "past_due", "paused"] as const)(
+    "never tells a member with a running subscription (%s) that there is nothing to cancel",
+    (status) => {
+      expect(cancelAnswer(member(mid, sub({ status })), false)).toMatch(/can't be changed or cancelled here/);
+    },
+  );
+  it("gives the day when the subscription is already cancelled", () => {
+    const me = member(mid, sub({ ends_at: "2027-01-20T12:00:00Z" }));
+    expect(cancelAnswer(me, false)).toMatch(/already cancelled\. It ends on January 20, 2027/);
+  });
+});
+
+describe("yetOrNow", () => {
+  it("does not tell someone who bought a plan that none was ever on sale", () => {
+    expect([null, member(free), member(free, sub({ status: "canceled" }))].map(yetOrNow)).toEqual(["yet", "yet", "yet"]);
+    expect(yetOrNow(member(mid, sub()))).toBe("right now");
   });
 });
 
@@ -76,11 +108,10 @@ describe("the plan that fits", () => {
     expect(cheapestFit(plans, 1001)).toBeNull();
     expect(cheapestFit(plans, Infinity)).toBeNull();
   });
-  it("is said in words, also when there is none or it cannot be bought", () => {
-    expect(fitText(plans, 30, false)).toBe("The free plan is enough.");
-    expect(fitText(plans, 31, true)).toBe("mid is the cheapest plan that fits.");
-    expect(fitText(plans, 31, false)).toBe("mid is the cheapest plan that fits. It is not on sale yet.");
-    expect(fitText(plans, Infinity, true)).toBe("No plan is big enough. The largest has 1,000 claims a month.");
+  it("is said in words, also when there is none", () => {
+    expect(fitText(plans, 30)).toBe("The free plan is enough.");
+    expect(fitText(plans, 31)).toBe("mid is the cheapest plan that fits.");
+    expect(fitText(plans, Infinity)).toBe("No plan is big enough.");
     expect([250, 1000, Infinity].map((n) => claimsText(plans, n))).toEqual(["250", "1,000", "More than 1,000"]);
   });
 });
@@ -89,19 +120,54 @@ describe("claimStops", () => {
   it("gives every plan an equal part of the slider that ends at its limit", () => {
     const stops = claimStops([free, mid, top]);
     expect(stops).toHaveLength(31);
-    expect(stops.slice(0, 11)).toEqual([3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 52]);
     expect([stops[9], stops[19], stops[29], stops[30]]).toEqual([30, 250, 1000, Infinity]);
     const ids = stops.map((n) => cheapestFit([free, mid, top], n)?.id ?? "none");
     expect(ids).toEqual([...Array(10).fill("free"), ...Array(10).fill("mid"), ...Array(10).fill("top"), "none"]);
   });
+  it("offers the round numbers people think of", () => {
+    const limits = [30, 250, 1200, 4000];
+    const stops = claimStops(limits.map((n, i) => plan(`p${i}`, i, n)));
+    const likely = [5, 10, 15, 20, 25, 30, 50, 100, 150, 200, 300, 400, 500, 1000, 1500, 2000, 2500, 3000, 4000];
+    expect(stops).toEqual(expect.arrayContaining(likely));
+  });
   it.each([
     [[30, 250, 1200, 4000]],
     [[1, 2, 3]],
+    [[7, 1_234_567]],
     [[30, 30, 32, 1234, 1240]],
   ])("only rises and reaches every limit (%j)", (limits) => {
     const stops = claimStops(limits.map((n, i) => plan(`p${i}`, i, n)));
-    expect(stops.every((n, i) => i === 0 || n > stops[i - 1])).toBe(true);
+    expect(stops.every((n, i) => n > (stops[i - 1] ?? 0))).toBe(true);
+    expect(stops.slice(0, -1).every(Number.isInteger)).toBe(true);
     expect(stops).toEqual(expect.arrayContaining([...limits, Infinity]));
+  });
+});
+
+describe("startClaims", () => {
+  const plans = [free, mid, top];
+  const fitAtStart = (me: Me | null, wanted: string | null = null) =>
+    cheapestFit(plans, startClaims(plans, me, wanted))?.id ?? "none";
+  it("is the visitor's own plan, or the free one", () => {
+    expect([null, member(free), member(mid)].map((me) => startClaims(plans, me, null))).toEqual([30, 30, 250]);
+  });
+  it("is the plan named in the address, if there is such a plan", () => {
+    expect([fitAtStart(null, "top"), fitAtStart(member(free), "top")]).toEqual(["top", "top"]);
+    expect([fitAtStart(null, "gone"), fitAtStart(member(mid), "")]).toEqual(["free", "mid"]);
+  });
+  it("is a larger plan once all claims of the month are used", () => {
+    expect(fitAtStart(member(free, null, 30))).toBe("mid");
+    expect(fitAtStart(member(free, null, 400))).toBe("top"); // used on a larger plan that ended
+    expect(fitAtStart(member(top, sub(), 1000))).toBe("none");
+  });
+  it("stays at the own plan while running checks may give claims back", () => {
+    const me = member(free, null, 30);
+    me.usage.claims_held = 3;
+    expect(fitAtStart(me)).toBe("free");
+  });
+  it("is always a stop of the slider, also when a limit changed after the member was loaded", () => {
+    const old = { ...mid, monthly_claims: 230 };
+    expect(startClaims(plans, member(old), null)).toBe(250);
+    expect(claimStops(plans)).toContain(startClaims(plans, member(old, null, 230), null));
   });
 });
 

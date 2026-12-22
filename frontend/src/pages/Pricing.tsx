@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import AccountsOnly from "../components/AccountsOnly";
 import Section from "../components/account/Section";
@@ -8,7 +9,7 @@ import ClaimSlider from "../components/pricing/ClaimSlider";
 import PlanCards from "../components/pricing/PlanCards";
 import Questions from "../components/pricing/Questions";
 import { MAX_CLAIMS } from "../lib/claims";
-import { cheapestFit, num } from "../lib/plans";
+import { cheapestFit, num, startClaims, yetOrNow } from "../lib/plans";
 import { useFreshMe, useSite } from "../lib/site";
 import { useLoad } from "../lib/useLoad";
 import { useTitle } from "../lib/useTitle";
@@ -21,11 +22,11 @@ const INCLUDED: { title: string; text: string }[] = [
   },
   {
     title: "Two models for each claim",
-    text: "Two NVIDIA Nemotron models judge the same evidence separately. If they disagree, Verity searches again.",
+    text: "Two NVIDIA Nemotron models judge the same evidence separately. If they disagree, the stronger one makes the final ruling, after another search if evidence is missing.",
   },
   {
     title: "The full record",
-    text: "Each result lists its sources, every model call and what the check cost.",
+    text: "Each result lists its sources, every model call and what the models and the search cost us.",
   },
   {
     title: "Text or a link",
@@ -55,17 +56,18 @@ function Included() {
 }
 
 function Plans({ list: { plans, billing }, me }: { list: PlanList; me: Me | null }) {
-  // Starts at the visitor's own plan, or at the free one: nobody is steered to a dearer plan.
-  const [claims, setClaims] = useState((me?.plan ?? plans[0]).monthly_claims);
+  const [params] = useSearchParams(); // ?plan=pro: chosen before signing up
+  const [picked, setPicked] = useState<number | null>(null);
+  const claims = picked ?? startClaims(plans, me, params.get("plan"));
   return (
     <>
       {!billing && (
         <p className="mt-6 border-l-2 border-accent pl-3 text-sm leading-relaxed">
-          Paid plans are not on sale yet. The free account works today.
+          Paid plans are not on sale {yetOrNow(me)}. The free account works today.
         </p>
       )}
       <div className="mt-10">
-        <ClaimSlider plans={plans} billing={billing} claims={claims} onChange={setClaims} />
+        <ClaimSlider plans={plans} claims={claims} onChange={setPicked} />
         <PlanCards plans={plans} me={me} billing={billing} fit={cheapestFit(plans, claims)} />
       </div>
       <div className="mt-16">
@@ -73,7 +75,7 @@ function Plans({ list: { plans, billing }, me }: { list: PlanList; me: Me | null
           <Included />
         </Section>
         <Section title="Common questions">
-          <Questions billing={billing} />
+          <Questions me={me} billing={billing} />
         </Section>
       </div>
     </>

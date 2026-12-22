@@ -7,26 +7,25 @@ import type { Plan } from "../../types";
  * each part of the slider is above the column of its plan. */
 export default function ClaimSlider({
   plans,
-  billing,
   claims,
   onChange,
 }: {
   plans: Plan[];
-  billing: boolean;
   claims: number;
   onChange: (claims: number) => void;
 }) {
   const id = useId();
   const stops = claimStops(plans);
-  const at = Math.max(0, stops.indexOf(claims));
+  const at = stops.indexOf(claims);
   const fit = cheapestFit(plans, claims);
-  const answer = fitText(plans, claims, billing);
+  const answer = fitText(plans, claims);
   return (
     <div>
       <label htmlFor={id} className={subtitle}>
         How many claims do you check in a month?
       </label>
-      <div className="mt-4 flex flex-wrap items-baseline gap-x-5 gap-y-1">
+      {/* The answer has its own line on a phone: if it wrapped, the slider would move under the finger. */}
+      <div className="mt-4 items-baseline gap-x-5 max-sm:space-y-1 sm:flex">
         <p className="font-serif text-4xl font-light tracking-tight tabular-nums">{claimsText(plans, claims)}</p>
         <p className="text-sm">{answer}</p>
       </div>
@@ -42,7 +41,7 @@ export default function ClaimSlider({
         className="slider mt-3"
         style={{ "--at": `${(at / (stops.length - 1)) * 100}%` } as CSSProperties}
       />
-      <ol aria-hidden className="grid auto-cols-fr grid-flow-col text-xs tabular-nums">
+      <ol aria-hidden className="grid auto-cols-fr grid-flow-col text-xs tabular-nums max-lg:mb-6">
         {plans.map((p) => (
           <li key={p.id} className={`pb-3 transition-colors lg:px-5 ${p.id === fit?.id ? "text-accent" : "text-muted"}`}>
             <span className="block lg:hidden">{p.name}</span>

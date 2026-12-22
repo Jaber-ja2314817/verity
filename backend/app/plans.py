@@ -57,10 +57,11 @@ def check_step(cheaper: Plan, dearer: Plan) -> None:
     # In whole cents and without dividing, so that two equal prices per claim compare as equal.
     old, new = round(cheaper.price_usd * 100), round(dearer.price_usd * 100)
     if old and new * cheaper.monthly_claims > old * dearer.monthly_claims:
+        enough = -(-new * cheaper.monthly_claims // old)  # rounded up
         raise ValueError(
             f"a claim costs more with '{dearer.id}' than with '{cheaper.id}': "
-            f"${dearer.price_usd / dearer.monthly_claims:.4f} against "
-            f"${cheaper.price_usd / cheaper.monthly_claims:.4f}"
+            f"at ${dearer.price_usd:g}, '{dearer.id}' needs at least {enough} monthly_claims "
+            f"instead of {dearer.monthly_claims}"
         )
 
 

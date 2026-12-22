@@ -86,6 +86,10 @@ def test_another_plan_needs_only_the_file(tmp_path):
     assert list(load_plans(path)) == ["free", "plus", "pro", "business", "max"]
 
 
+def test_the_claims_a_message_asks_for_are_enough(tmp_path):
+    assert load_plans(plans_file(tmp_path, {}, {}, {"monthly_claims": 1021}))
+
+
 @pytest.mark.parametrize(
     "changes, reason",
     [
@@ -101,8 +105,10 @@ def test_another_plan_needs_only_the_file(tmp_path):
         ([{}, {}, {"monthly_claims": 249}], "monthly_claims is lower: 249 instead of at least"),
         (
             [{}, {}, {"monthly_claims": 1000}],
-            "a claim costs more with 'pro' than with 'plus': $0.0490 against $0.0480",
+            "a claim costs more with 'pro' than with 'plus': at $49, 'pro' needs at least 1021 "
+            "monthly_claims instead of 1000",
         ),
+        ([{}, {}, {"monthly_claims": 1020}], "needs at least 1021 monthly_claims instead of 1020"),
         ([{"summary": ""}], "plans.0.summary: String should have at least 1 character"),
         ([{}, {"monthly_claims": 0}], "plans.1.monthly_claims: Input should be greater than"),
     ],
