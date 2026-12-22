@@ -4,7 +4,7 @@ import { authApi } from "../api";
 import AccountsOnly from "../components/AccountsOnly";
 import AuthPage from "../components/AuthPage";
 import { EmailField, FormError, PasswordField } from "../components/fields";
-import { emailProblem } from "../lib/credentials";
+import { emailProblem, keysNote } from "../lib/credentials";
 import { withNext } from "../lib/nextPath";
 import { useSite } from "../lib/site";
 import { button, link } from "../lib/ui";
@@ -12,17 +12,22 @@ import { useForm } from "../lib/useAction";
 import { useAfterSignIn } from "../lib/useAfterSignIn";
 import { useTitle } from "../lib/useTitle";
 
-export type LoginNotice = "verified" | "reset";
+/** Why another page sent someone here. */
+export interface LoginState {
+  notice?: "saved" | "ended";
+  activeKeys?: number;
+}
 
-const NOTICES: Record<LoginNotice, string> = {
-  verified: "Your email is confirmed. You can sign in now.",
-  reset: "Your password is changed and every device was signed out. Sign in with the new password.",
+const NOTICES = {
+  saved: "Your password is saved. Sign in with it.",
+  ended: "You are no longer signed in on this device. Sign in again to continue.",
 };
 
 function LoginForm() {
   const { me, email: canEmail } = useSite();
   const { next, prefill, finish } = useAfterSignIn();
-  const notice = (useLocation().state as { notice?: LoginNotice } | null)?.notice;
+  const { notice, activeKeys = 0 } = (useLocation().state as LoginState | null) ?? {};
+  const keys = keysNote(activeKeys, "on your account page");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const form = useForm();
@@ -32,9 +37,10 @@ function LoginForm() {
   return (
     <AuthPage heading="Sign in">
       {notice && NOTICES[notice] && (
-        <p role="status" className="mb-6 border-l-2 border-accent pl-3 text-sm">
-          {NOTICES[notice]}
-        </p>
+        <div role="status" className="mb-6 space-y-1 border-l-2 border-accent pl-3 text-sm leading-relaxed">
+          <p>{NOTICES[notice]}</p>
+          {keys && <p>{keys}</p>}
+        </div>
       )}
       <form
         noValidate

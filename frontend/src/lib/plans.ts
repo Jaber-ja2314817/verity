@@ -60,6 +60,13 @@ export function subscriptionNote(sub: Subscription | null): { text: string; warn
   return { text: sub.status === "trialing" ? `Your trial runs until ${until}.` : `Renews on ${until}.`, warn: false };
 }
 
+/** What deleting the account means for a plan that still runs. */
+export function deletionNote(sub: Subscription | null): string | null {
+  if (!isRunning(sub)) return null;
+  if (!sub.ends_at) return "Cancel your plan first, under Manage billing.";
+  return `You keep your plan until ${formatDay(sub.ends_at)}. If you delete your account before then, you lose the rest of the time you paid for.`;
+}
+
 export type PlanMove =
   | "signup" // no account yet
   | "current"
@@ -111,6 +118,8 @@ export function refusalOffer(
 ): Offer | null {
   if (!(e instanceof ApiError) || e.status !== 429 || !site.accounts) return null;
   if (!site.me) return "sign-in";
+  // Running checks can hold the last claims for a moment. A bigger plan is no answer to that.
+  if (e.retryAfter !== undefined && e.retryAfter <= 60) return null;
   const { claims_remaining, checks_remaining_today } = site.me.usage;
   const usedUp = claims_remaining <= 0 || checks_remaining_today <= 0;
   return site.billing && usedUp ? "plans" : null;

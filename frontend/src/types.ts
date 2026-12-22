@@ -101,6 +101,7 @@ export interface CheckRecord {
   error: string | null;
   claim_limit?: number | null; // claims this check could use; missing on older checks
   claims_counted?: number | null; // claims it used once finished
+  api_key_id?: string | null; // made with an API key: only the account that owns the key can open it
 }
 
 export interface CheckRequest {
@@ -124,7 +125,7 @@ export interface Health {
   news_provider?: "" | "tavily" | "gdelt" | "gnews" | "newsdata";
   accounts?: boolean;
   billing?: boolean;
-  email?: boolean; // the server can send email (confirmation and password reset links)
+  email?: boolean; // the server can send email (links to choose a password)
 }
 
 // ---- accounts, plans and billing ----
@@ -168,6 +169,11 @@ export interface Me {
   subscription: Subscription | null;
 }
 
+/** The answer to setting a new password. */
+export interface PasswordSet {
+  active_keys: number; // API keys of the account: a new password does not stop them
+}
+
 export interface HistoryItem {
   id: string;
   created_at: string;
@@ -188,7 +194,7 @@ export interface CreatedAccountKey extends AccountKey {
   key: string; // the full key; returned once, never again
 }
 
-// Benchmark file (eval/results/latest.json) is written in Phase 4; the shape is loose until then.
+// eval/results/latest.json as it is served. lib/benchmark.ts checks its shape and reads it.
 export type Benchmark = Record<string, unknown>;
 
 // Server-Sent Events from GET /api/checks/{id}/events (field `type` is the event name).
@@ -203,7 +209,7 @@ export type CheckEvent =
   | { type: "verdicts_drafted"; claim_id: number; draft_label: Label; jury_label: Label; agreed: boolean }
   | { type: "debate_started"; claim_id: number; queries: string[] }
   | { type: "recheck_started"; claim_id: number; queries: string[] }
-  | { type: "claim_done"; claim_id: number; final: Verdict; agreed: boolean; debated: boolean; rechecked?: boolean; cached_at?: string | null }
+  | { type: "claim_done"; claim_id: number; final: Verdict; agreed: boolean; debated: boolean; rechecked?: boolean; failed?: boolean; cached_at?: string | null }
   | ({ type: "model_call" } & TraceEntry)
   | { type: "done"; totals: Totals }
   | { type: "ping" } // keep-alive, every few seconds
@@ -219,7 +225,7 @@ export interface AdminKey {
   rate_per_minute: number;
   daily_quota: number;
   monthly_claims?: number | null; // null: counted, not limited
-  user_id?: string | null; // the account it belongs to: that account's plan sets its limits
+  user_id?: string | null; // the account it belongs to: the limits here are those of its plan
   used_today?: number; // list only
   claims_this_month?: number; // list only; keys of one account share its count
 }

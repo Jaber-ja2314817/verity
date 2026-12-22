@@ -12,6 +12,7 @@ import type {
   HistoryItem,
   Me,
   NewKey,
+  PasswordSet,
   PlanList,
 } from "./types";
 
@@ -110,13 +111,14 @@ export const api = {
 };
 
 export const authApi = {
-  signup: (email: string, password: string) =>
+  /** Without a password on a site that sends email: it is chosen through the emailed link. */
+  signup: (email: string, password?: string) =>
     post<{ status: "signed_in" | "check_email" }>("/api/auth/signup", { email, password }),
   login: (email: string, password: string) => post("/api/auth/login", { email, password }),
   logout: () => post("/api/auth/logout"),
-  verify: (token: string) => post("/api/auth/verify", { token }),
   forgot: (email: string) => post("/api/auth/forgot", { email }),
-  reset: (token: string, password: string) => post("/api/auth/reset", { token, password }),
+  reset: (token: string, password: string) =>
+    post<PasswordSet>("/api/auth/reset", { token, password }),
 };
 
 export const accountApi = {
@@ -126,7 +128,7 @@ export const accountApi = {
   revokeKey: (id: string) =>
     request(`/api/account/keys/${encodeURIComponent(id)}`, writeInit("DELETE")),
   changePassword: (current_password: string, new_password: string) =>
-    post("/api/account/password", { current_password, new_password }),
+    post<PasswordSet>("/api/account/password", { current_password, new_password }),
   deleteAccount: (password: string) => request("/api/account", writeInit("DELETE", { password })),
 };
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { authApi } from "../api";
 import HistorySection from "../components/account/HistorySection";
@@ -16,6 +16,7 @@ import { useAction } from "../lib/useAction";
 import { useActivation, type Activation } from "../lib/useActivation";
 import { useTitle } from "../lib/useTitle";
 import type { Me } from "../types";
+import type { LoginState } from "./Login";
 
 function ActivationNote({ state, planName }: { state: Activation; planName: string }) {
   const text = {
@@ -88,12 +89,13 @@ function AccountPage() {
   const { me } = useSite();
   const { pathname, search } = useLocation();
   const [gone, setGone] = useState<"left" | "deleted" | null>(null);
+  const wasSignedIn = useRef(me !== null);
 
   if (gone === "deleted")
     return (
-      <AuthPage heading="Your account is deleted">
-        <p role="status" className="text-sm text-muted">
-          You can still check claims without one.{" "}
+      <AuthPage heading="Your account is deleted" answer>
+        <p className="text-sm leading-relaxed text-muted">
+          Your checks and API keys were deleted with it. You can still check claims without an account.{" "}
           <Link to="/" className={link}>
             Back to Verity
           </Link>
@@ -101,7 +103,11 @@ function AccountPage() {
       </AuthPage>
     );
   if (gone === "left") return null; // on the way to the home page
-  if (!me) return <Navigate to={withNext("/login", pathname + search)} replace />;
+  if (!me) {
+    // The session can end while the page is open, for example after a new password on another device.
+    const state: LoginState | undefined = wasSignedIn.current ? { notice: "ended" } : undefined;
+    return <Navigate to={withNext("/login", pathname + search)} replace state={state} />;
+  }
   return <AccountView me={me} onGone={setGone} />;
 }
 

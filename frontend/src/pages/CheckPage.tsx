@@ -217,6 +217,7 @@ function CheckView({ id }: { id: string }) {
             {checked === 0 ? "No claims" : `${checked} claim${checked === 1 ? "" : "s"}`} checked
             {totals?.duration_s !== undefined && ` in ${formatSeconds(totals.duration_s)}`}
             {failedClaims > 0 && `, ${failedClaims} failed`}
+            {record.api_key_id && ". Made with an API key, so only you can open this page."}
           </p>
           <ShareButton record={record} />
         </div>

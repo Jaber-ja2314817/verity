@@ -37,7 +37,7 @@ function day(iso: string): string {
 }
 
 /** "212 / 1,000", or "212, no limit". */
-function ofLimit(used: number | undefined, limit: number | "plan" | null | undefined): string {
+function ofLimit(used: number | undefined, limit: number | null | undefined): string {
   const amount = (used ?? 0).toLocaleString("en-US");
   if (limit === null || limit === undefined) return `${amount}, no limit`;
   return `${amount} / ${limit.toLocaleString("en-US")}`;
@@ -277,13 +277,14 @@ export default function Admin() {
             )}
             {keys?.map((k) => (
               <tr key={k.id} className={`border-t border-line ${k.revoked_at ? "text-muted" : ""}`}>
-                <td className="py-2 pr-3">{k.name}</td>
-                <td className="py-2 pr-3 font-mono text-xs">{k.prefix}…</td>
-                <td className="py-2 pr-3 tabular-nums">{k.user_id ? "plan" : k.rate_per_minute}</td>
-                <td className="py-2 pr-3 tabular-nums">{ofLimit(k.used_today, k.user_id ? "plan" : k.daily_quota)}</td>
-                <td className="py-2 pr-3 tabular-nums">
-                  {ofLimit(k.claims_this_month, k.user_id ? "plan" : k.monthly_claims)}
+                <td className="py-2 pr-3">
+                  {k.name}
+                  {k.user_id && <span className="block text-xs text-muted">account key</span>}
                 </td>
+                <td className="py-2 pr-3 font-mono text-xs">{k.prefix}…</td>
+                <td className="py-2 pr-3 tabular-nums">{k.rate_per_minute}</td>
+                <td className="py-2 pr-3 tabular-nums">{ofLimit(k.used_today, k.daily_quota)}</td>
+                <td className="py-2 pr-3 tabular-nums">{ofLimit(k.claims_this_month, k.monthly_claims)}</td>
                 <td className="py-2 pr-3 whitespace-nowrap tabular-nums">{day(k.created_at)}</td>
                 <td className="py-2 text-right no-underline">
                   {k.revoked_at ? (
@@ -304,8 +305,7 @@ export default function Admin() {
       </div>
       {keys?.some((k) => k.user_id) && (
         <p className="mt-3 text-xs text-muted">
-          “plan”: the key belongs to an account. Its limits come from the account's plan, and its numbers are for
-          the whole account.
+          Account keys have the limits of the account's current plan. Their numbers are for the whole account.
         </p>
       )}
       {keys && <AdminUsageTable secret={secret} keys={keys} />}

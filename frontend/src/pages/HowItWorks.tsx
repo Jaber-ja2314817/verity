@@ -214,8 +214,10 @@ export default function HowItWorks() {
             <h2 className="font-serif text-2xl tracking-tight">What an account stores</h2>
             <p className="mt-3 leading-relaxed text-muted">
               Your email address, your password as a hash (the password itself is not kept), the checks you make
-              while signed in, how many claims you used, and your API keys: their name, first characters and a
-              hash. A cookie keeps you signed in. Anyone who has the link to a check can open it.
+              while signed in or with your API keys, how many claims you used, and your API keys: their name,
+              first characters and a hash. A cookie keeps you signed in. Anyone who has the link to a check can
+              open it, but a check made with an API key opens only for you. Deleting your account also deletes
+              its checks and API keys.
               {billing && " For a paid plan, Verity also keeps its state and dates. Paddle handles the payment, so Verity never sees your card."}
             </p>
           </section>

@@ -26,9 +26,9 @@ function ForgotForm() {
     );
   if (sentTo)
     return (
-      <AuthPage heading="Check your email">
-        <p role="status" className="text-sm leading-relaxed break-words">
-          If there is an account for <strong>{sentTo}</strong>, a link to choose a new password is on its way.
+      <AuthPage heading="Check your email" answer>
+        <p className="text-sm leading-relaxed [overflow-wrap:anywhere]">
+          If there is an account for <strong>{sentTo}</strong>, an email with a link to choose a new password is on its way.
           Nothing after a few minutes? Look in the spam folder.
         </p>
         <p className="mt-6 text-sm">

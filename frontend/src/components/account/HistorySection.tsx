@@ -51,7 +51,7 @@ export default function HistorySection() {
           </ul>
           <p className="mt-3 text-xs text-muted">
             {data.length >= MAX_LISTED && `The ${MAX_LISTED} most recent checks. `}
-            Anyone who has the link to a check can open it.
+            Anyone who has the link to a check can open it. Checks made with an API key open only for you.
           </p>
         </>
       )}

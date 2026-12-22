@@ -68,7 +68,19 @@ function UnverifiedNote({ verdict }: { verdict: Verdict }) {
   );
 }
 
+/** A claim whose full result has not arrived yet. */
 export function ClaimSkeleton({ claim }: { claim: ClaimProgress }) {
+  if (claim.failed)
+    return (
+      <article className="rounded-2xl border border-dashed border-line p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <p className="font-mono text-xs text-muted">Claim {claim.id}</p>
+          <FailedBadge />
+        </div>
+        <h2 className="mt-2 font-serif text-lg leading-snug sm:text-xl">{claim.text || "…"}</h2>
+        <p className="mt-4 text-sm text-muted">Something went wrong while checking this claim. It has no verdict.</p>
+      </article>
+    );
   return (
     <article className="rounded-2xl border border-line bg-surface p-5 sm:p-6" aria-busy="true">
       <p className="mb-1 font-mono text-xs text-muted">Claim {claim.id}</p>

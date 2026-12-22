@@ -29,13 +29,13 @@ function claimDetail(c: ClaimProgress): string | null {
       );
     return parts.join(" · ") || null;
   }
-  if (c.stage === "done" && c.failed) return "checking failed";
-  if (c.stage === "done" && c.final)
+  if (c.stage === "done" && c.final && !c.failed)
     return VERDICT[c.final.label].title + (c.cachedAt ? " · from a recent check" : "");
   return null;
 }
 
 function stageText(c: ClaimProgress): string {
+  if (c.failed) return "Could not be checked";
   if (c.stage === "debating" && c.rechecked) return "Too little evidence: searching again";
   return STAGE_TEXT[c.stage];
 }
@@ -106,7 +106,7 @@ export default function ProgressStepper({
                 <span className="mt-0.5 font-mono text-xs text-muted">#{c.id}</span>
                 <span className="min-w-0 flex-1">
                   <span className="line-clamp-2 font-serif text-ink">{c.text || `Claim ${c.id}`}</span>
-                  <span className={`text-xs ${c.stage === "done" ? "text-accent-ink" : "text-muted"}`}>
+                  <span className={`text-xs ${c.stage === "done" && !c.failed ? "text-accent-ink" : "text-muted"}`}>
                     {stageText(c)}
                     {detail ? ` · ${detail}` : ""}
                   </span>

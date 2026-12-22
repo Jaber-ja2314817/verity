@@ -7,36 +7,41 @@ import { EmailField, FormError, PasswordField } from "../components/fields";
 import { emailProblem, MIN_PASSWORD, newPasswordProblem } from "../lib/credentials";
 import { withNext } from "../lib/nextPath";
 import { useSite } from "../lib/site";
-import { button, link } from "../lib/ui";
+import { button, ghost, link } from "../lib/ui";
 import { useForm } from "../lib/useAction";
 import { useAfterSignIn } from "../lib/useAfterSignIn";
 import { useTitle } from "../lib/useTitle";
 
-function CheckEmail({ email }: { email: string }) {
+function CheckEmail({ email, onBack }: { email: string; onBack: () => void }) {
   return (
-    <AuthPage heading="Check your email">
-      <div role="status" className="space-y-3 text-sm leading-relaxed">
-        <p className="break-words">
-          We are sending a confirmation link to <strong>{email}</strong>. Open it to confirm your address, then
+    <AuthPage heading="Check your email" answer>
+      <div className="space-y-3 text-sm leading-relaxed">
+        <p className="[overflow-wrap:anywhere]">
+          We are sending an email to <strong>{email}</strong>. Open the link in it to choose your password, then
           sign in.
         </p>
         <p className="text-muted">
-          Nothing after a few minutes? Look in the spam folder. If you already have an account with this
-          address, sign in or reset your password instead.
+          Nothing after a few minutes? Look in the spam folder and check the address above. If you already have
+          an account with it, sign in or reset your password instead.
         </p>
       </div>
-      <p className="mt-6 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+      <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
+        <button type="button" onClick={onBack} className={ghost}>
+          Use another address
+        </button>
         <Link to="/login" className={link}>
           Sign in
         </Link>
         <Link to="/forgot-password" className={link}>
           Reset password
         </Link>
-      </p>
+      </div>
     </AuthPage>
   );
 }
 
+/** On a site that sends email only the address is asked for. The password is chosen through the
+ * emailed link, so nobody can set one for an address that is not theirs. */
 function SignupForm() {
   const { me, email: canEmail } = useSite();
   const { next, prefill, finish } = useAfterSignIn();
@@ -46,7 +51,7 @@ function SignupForm() {
   const form = useForm();
   const carry = prefill ? { prefill } : undefined;
 
-  if (sentTo) return <CheckEmail email={sentTo} />;
+  if (sentTo) return <CheckEmail email={sentTo} onBack={() => setSentTo(null)} />;
   if (me && !form.busy) return <Navigate to={next} replace state={carry} />;
   return (
     <AuthPage heading="Create an account">
@@ -64,33 +69,37 @@ function SignupForm() {
             e,
             [
               { field: "email", text: emailProblem(email) },
-              { field: "password", text: newPasswordProblem(password) },
+              { field: "password", text: canEmail ? null : newPasswordProblem(password) },
             ],
             async () => {
-              const { status } = await authApi.signup(email.trim(), password);
+              const { status } = await authApi.signup(email.trim(), canEmail ? undefined : password);
               if (status === "check_email") setSentTo(email.trim());
               else await finish();
             },
           )
         }
       >
-        <EmailField value={email} onChange={(e) => setEmail(e.target.value)} error={form.problem("email")} />
-        <PasswordField
-          id="password"
-          label="Password"
-          autoComplete="new-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          error={form.problem("password")}
-          hint={
-            canEmail
-              ? `At least ${MIN_PASSWORD} characters.`
-              : `At least ${MIN_PASSWORD} characters. Keep it safe: this site does not send email, so a forgotten password can't be reset.`
-          }
+        <EmailField
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          error={form.problem("email")}
+          autoFocus={email !== ""} // back from "Use another address": the button that had the focus is gone
+          hint={canEmail && "We will send you an email with a link to choose your password."}
         />
+        {!canEmail && (
+          <PasswordField
+            id="password"
+            label="Password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            error={form.problem("password")}
+            hint={`At least ${MIN_PASSWORD} characters. Keep it safe: this site does not send email, so a forgotten password can't be reset.`}
+          />
+        )}
         <FormError text={form.error} />
         <button type="submit" disabled={form.busy} className={button}>
-          {form.busy ? "Creating…" : "Create account"}
+          {canEmail ? (form.busy ? "Sending…" : "Send link") : form.busy ? "Creating…" : "Create account"}
         </button>
       </form>
       <p className="mt-8 border-t border-line pt-4 text-sm text-muted">

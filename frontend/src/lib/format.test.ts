@@ -82,5 +82,6 @@ describe("format", () => {
     expect(failed).not.toMatch(/FALSE|Not visible/);
     const reused = checkToText({ ...record, claims: [{ ...claim, cached_at: "2026-12-20T14:12:00Z" }] }, "u");
     expect(reused).toContain("Checked on Dec 20, 2026");
+    expect(checkToText(record, null)).not.toMatch(/Full result|null|\n$/); // private: no link to share
   });
 });

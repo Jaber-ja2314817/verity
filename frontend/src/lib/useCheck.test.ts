@@ -121,6 +121,15 @@ describe("checkReducer", () => {
     expect(s.progress.claims[1]).toMatchObject({ stage: "done", failed: true, cachedAt: null });
   });
 
+  it("takes no verdict from a failed claim in the live stream", () => {
+    const s = run([
+      { type: "claims_found", claims: [{ id: 1, text: "a" }, { id: 2, text: "b" }], skipped: 0, language: "en" },
+      { type: "claim_done", claim_id: 1, final: verdict, agreed: true, debated: false, failed: true, cached_at: null },
+      { type: "claim_done", claim_id: 2, final: verdict, agreed: true, debated: false, failed: false, cached_at: null },
+    ]);
+    expect(s.progress.claims).toMatchObject([{ stage: "done", failed: true }, { stage: "done", failed: false }]);
+  });
+
   it("treats a done record as the final step", () => {
     const s = run([{ type: "record", record: record({ status: "done", language: "en", totals: { duration_s: 3 } }) }]);
     expect(currentStep(s)).toBe(5);

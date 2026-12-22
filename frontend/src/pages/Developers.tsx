@@ -14,6 +14,7 @@ const RESULT = `{
     {
       "id": 1,
       "text": "The Eiffel Tower was completed in 1889.",
+      "failed": false,
       "verdict": "TRUE",
       "confidence": 96,
       "explanation": "...",
@@ -54,7 +55,7 @@ const ERRORS: [string, string][] = [
   ["404", "Unknown check id, or a check that belongs to another key."],
   [
     "429",
-    "A limit of your key is reached: checks per minute, checks per day or claims per month. detail says which one, Retry-After how many seconds to wait.",
+    "A limit of your key is reached: checks per minute, checks per day or claims per month. detail says which one, Retry-After how many seconds to wait. It is 30 when only checks that are still running hold your last claims of the month: some may be free again when they end.",
   ],
   [
     "503",
@@ -150,6 +151,11 @@ export default function Developers() {
             <strong>UNVERIFIED means there wasn't enough reliable evidence. It does not mean false.</strong>
           </li>
           <li>
+            <Code>failed</Code> is true when a claim could not be checked, for example because the search was
+            down. Its <Code>verdict</Code> is then only a placeholder: do not show or use it. The claim is not
+            counted, so you can send it again. The other claims of the check are not affected.
+          </li>
+          <li>
             <Code>confidence</Code> is 0 to 100. Each{" "}
             <Code>quote</Code> is verified to appear in its source.
           </li>
@@ -158,12 +164,13 @@ export default function Developers() {
             disagreed and a debate round decided.
           </li>
           <li>
-            <Code>checked_at</Code> is when the evidence for a claim was gathered. It is earlier than{" "}
-            <Code>created_at</Code> of the check when a recent result was reused.
+            <Code>checked_at</Code> is when the claim was checked. It is earlier than <Code>created_at</Code> of the
+            check when a recent result was reused. The search results can be a few hours older still. Send{" "}
+            <Code>fresh</Code> as true to search again.
           </li>
           <li>
             <Code>claims_counted</Code> is how many claims the check used from your monthly claims: one for each
-            claim that was answered, reused results included. A claim whose checking failed does not count. It is
+            claim that was answered, reused results included. A claim that <Code>failed</Code> does not count. It is
             null until the check is finished, and 0 when the whole check failed.
           </li>
           <li>

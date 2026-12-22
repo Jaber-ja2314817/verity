@@ -90,8 +90,8 @@ const OUTCOME_TEXT = {
   disagreed: "The models disagreed; the judge model made the final ruling.",
 } as const;
 
-/** Plain-text summary for "Copy as text" (chat-friendly). */
-export function checkToText(record: CheckRecord, url: string): string {
+/** Plain-text summary for "Copy as text" (chat-friendly). `url` null: only its owner can open it. */
+export function checkToText(record: CheckRecord, url: string | null): string {
   const lines: string[] = ["Verity fact-check", ""];
   if (record.claims.length === 0) lines.push("No checkable factual claims found.", "");
   for (const c of [...record.claims].sort((a, b) => a.id - b.id)) {
@@ -116,6 +116,6 @@ export function checkToText(record: CheckRecord, url: string): string {
     for (const c of record.skipped_claims) lines.push(`- "${c.text}" (${skipInfo(c, record.claim_limit).reason})`);
     lines.push("");
   }
-  lines.push(`Full result: ${url}`);
-  return lines.join("\n");
+  if (url) lines.push(`Full result: ${url}`);
+  return lines.join("\n").trimEnd();
 }

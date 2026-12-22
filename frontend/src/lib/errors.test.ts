@@ -54,4 +54,7 @@ describe("writeInit", () => {
     });
     expect(init.body).toBe('{"password":"x"}');
   });
+  it("leaves out what is not set, such as the password when signing up by email", () => {
+    expect(writeInit("POST", { email: "a@example.com", password: undefined }).body).toBe('{"email":"a@example.com"}');
+  });
 });

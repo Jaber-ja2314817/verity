@@ -1,6 +1,6 @@
 const HOME = "/account";
 // Going back to one of these after signing in would only show the form again.
-const AUTH_PAGES = ["/login", "/signup", "/forgot-password", "/reset-password", "/verify-email"];
+const AUTH_PAGES = ["/login", "/signup", "/forgot-password", "/reset-password"];
 
 /** One leading slash: "//host" and "/\host" are other websites to a browser. */
 const isLocal = (path: string) => /^\/(?![/\\])/.test(path);

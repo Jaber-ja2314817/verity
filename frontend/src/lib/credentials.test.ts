@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emailProblem, newPasswordProblem, tokenFromHash } from "./credentials";
+import { emailProblem, keysNote, newPasswordProblem, tokenFromHash } from "./credentials";
 
 describe("emailProblem", () => {
   it("accepts ordinary addresses and trims spaces", () => {
@@ -33,5 +33,15 @@ describe("tokenFromHash", () => {
     expect(tokenFromHash("")).toBeNull();
     expect(tokenFromHash("#token=")).toBeNull();
     expect(tokenFromHash("#claim-2")).toBeNull();
+  });
+});
+
+describe("keysNote", () => {
+  it("says how many API keys a new password did not stop", () => {
+    expect(keysNote(0, "here")).toBeNull();
+    expect(keysNote(1, "on your account page")).toBe(
+      "1 API key still works. You can revoke it on your account page.",
+    );
+    expect(keysNote(3, "above")).toBe("3 API keys still work. You can revoke them above.");
   });
 });

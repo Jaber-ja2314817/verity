@@ -212,6 +212,7 @@ export function checkReducer(state: CheckState, action: CheckAction): CheckState
             final: action.final,
             agreed: action.agreed,
             debated: action.debated,
+            failed: action.failed ?? false,
             cachedAt: action.cached_at ?? null,
             ...(action.rechecked !== undefined && { rechecked: action.rechecked }),
           },

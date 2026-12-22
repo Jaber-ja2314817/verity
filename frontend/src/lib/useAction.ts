@@ -24,8 +24,9 @@ export function useAction(): Action {
       await send();
     } catch (e) {
       setError(friendlyError(e));
-      // A wrong password, or the session is over: the account page then goes to the sign-in page.
-      if (e instanceof ApiError && e.status === 401) refreshMe().catch(() => undefined);
+      // What the page shows may be out of date. 401: a wrong password, or the session is over and the
+      // account page goes to the sign-in page. 409: for example, a plan was bought in another tab.
+      if (e instanceof ApiError && [401, 409].includes(e.status)) refreshMe().catch(() => undefined);
     }
     running.current = false;
     setBusy(false);

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { accountApi } from "../../api";
-import { MIN_PASSWORD, newPasswordProblem } from "../../lib/credentials";
-import { isRunning } from "../../lib/plans";
+import { keysNote, MIN_PASSWORD, newPasswordProblem } from "../../lib/credentials";
+import { deletionNote } from "../../lib/plans";
 import { button, ghost } from "../../lib/ui";
 import { useForm } from "../../lib/useAction";
 import type { Me } from "../../types";
@@ -13,10 +13,21 @@ function HiddenUsername({ email }: { email: string }) {
   return <input type="text" autoComplete="username" value={email} readOnly hidden />;
 }
 
+/** Read out when it appears; `activeKeys` null: nothing was changed yet. */
+function PasswordChanged({ activeKeys }: { activeKeys: number | null }) {
+  const keys = activeKeys === null ? null : keysNote(activeKeys, "above, under API keys");
+  return (
+    <div role="status" className="space-y-1 text-sm leading-relaxed text-accent">
+      {activeKeys !== null && <p>Password changed. Your other devices were signed out.</p>}
+      {keys && <p>{keys}</p>}
+    </div>
+  );
+}
+
 export function PasswordSection({ me }: { me: Me }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
-  const [changed, setChanged] = useState(false);
+  const [activeKeys, setActiveKeys] = useState<number | null>(null); // known once the password is changed
   const form = useForm();
   return (
     <Section title="Password">
@@ -24,7 +35,7 @@ export function PasswordSection({ me }: { me: Me }) {
         noValidate
         className="max-w-md space-y-4"
         onSubmit={(e) => {
-          setChanged(false);
+          setActiveKeys(null);
           form.submit(
             e,
             [
@@ -32,10 +43,10 @@ export function PasswordSection({ me }: { me: Me }) {
               { field: "new-password", text: newPasswordProblem(next) },
             ],
             async () => {
-              await accountApi.changePassword(current, next);
+              const { active_keys } = await accountApi.changePassword(current, next);
               setCurrent("");
               setNext("");
-              setChanged(true);
+              setActiveKeys(active_keys);
             },
           );
         }}
@@ -59,9 +70,7 @@ export function PasswordSection({ me }: { me: Me }) {
           hint={`At least ${MIN_PASSWORD} characters. Your other devices are signed out.`}
         />
         <FormError text={form.error} />
-        <p role="status" className="text-sm text-accent">
-          {changed && "Password changed. Your other devices were signed out."}
-        </p>
+        <PasswordChanged activeKeys={activeKeys} />
         <button type="submit" disabled={form.busy} className={button}>
           {form.busy ? "Changing…" : "Change password"}
         </button>
@@ -74,12 +83,14 @@ export function DeleteSection({ me, onDeleted }: { me: Me; onDeleted: () => void
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState("");
   const form = useForm();
+  const plan = deletionNote(me.subscription);
   return (
     <Section title="Delete account">
       <p className="text-sm leading-relaxed text-muted">
-        This removes your account and its API keys. It can't be undone.
-        {isRunning(me.subscription) && " Cancel your plan first, under Manage billing."}
+        This deletes your account, your API keys and all your checks. Links to your checks stop working. It can't
+        be undone.
       </p>
+      {plan && <p className="mt-2 text-sm leading-relaxed text-v-misleading">{plan}</p>}
       {!open ? (
         <button type="button" className={`${ghost} mt-4`} onClick={() => setOpen(true)}>
           Delete account…

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "../api";
 import type { Me, Plan, Subscription } from "../types";
 import {
-  awaitedFrom, blockedReason, claimsLeftLine, formatAmount, formatPrice, hasArrived, planFeatures, planMove,
+  awaitedFrom, blockedReason, claimsLeftLine, deletionNote, formatAmount, formatPrice, hasArrived, planFeatures, planMove,
   refusalOffer, subscriptionNote, usagePercent,
 } from "./plans";
 
@@ -64,6 +64,19 @@ describe("subscriptionNote", () => {
   });
 });
 
+describe("deletionNote", () => {
+  it("asks to cancel a plan that would still be charged", () => {
+    expect(deletionNote(sub())).toMatch(/^Cancel your plan first/);
+    expect(deletionNote(sub({ status: "past_due" }))).toMatch(/^Cancel your plan first/);
+  });
+  it("warns that the rest of the paid time is lost", () => {
+    expect(deletionNote(sub({ ends_at: "2027-01-20T12:00:00Z" }))).toMatch(/until January 20, 2027.*you lose the rest/);
+  });
+  it("says nothing when no plan runs", () => {
+    expect([null, sub({ status: "canceled" })].map(deletionNote)).toEqual([null, null]);
+  });
+});
+
 describe("usage", () => {
   it("says what is left", () => {
     expect(claimsLeftLine(member(top, null, 12))).toBe("988 of 1,000 claims left this month.");
@@ -116,6 +129,8 @@ describe("refusalOffer", () => {
   });
   it("offers nothing when only waiting helps, or nothing is for sale", () => {
     expect(refusalOffer(limit, { ...on, me: member(free, null, 3) })).toBeNull();
+    const held = new ApiError("Running checks hold your last claims.", 429, 30);
+    expect(refusalOffer(held, { ...on, me: member(free, null, 30) })).toBeNull();
     expect(refusalOffer(limit, { accounts: true, billing: false, me: member(free, null, 30) })).toBeNull();
     expect(refusalOffer(limit, { accounts: false, billing: false, me: null })).toBeNull();
     expect(refusalOffer(new ApiError("Down.", 503), { ...on, me: null })).toBeNull();

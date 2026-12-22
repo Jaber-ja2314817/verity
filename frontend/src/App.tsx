@@ -16,7 +16,6 @@ import NotFound from "./pages/NotFound";
 import Pricing from "./pages/Pricing";
 import ResetPassword from "./pages/ResetPassword";
 import Signup from "./pages/Signup";
-import VerifyEmail from "./pages/VerifyEmail";
 
 /** BrowserRouter keeps the old scroll position on navigation; start new pages at the top. */
 function ScrollToTop() {
@@ -51,7 +50,6 @@ export default function App() {
           <Route path="/signup" element={<Signup />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
-          <Route path="/verify-email" element={<VerifyEmail />} />
           <Route path="/account" element={<Account />} />
           <Route path="/pricing" element={<Pricing />} />
           <Route path="/checkout" element={<Checkout />} />
