@@ -3,6 +3,7 @@
     {
       "id": "free",
       "name": "Free",
+      "summary": "For checking a claim now and then.",
       "price_usd": 0,
       "monthly_claims": 30,
       "daily_checks": 10,
@@ -12,6 +13,7 @@
     {
       "id": "plus",
       "name": "Plus",
+      "summary": "For people who check a few claims a day.",
       "price_usd": 12,
       "monthly_claims": 250,
       "daily_checks": 50,
@@ -21,11 +23,22 @@
     {
       "id": "pro",
       "name": "Pro",
+      "summary": "For writers, editors and researchers who check claims every day.",
       "price_usd": 49,
-      "monthly_claims": 1000,
+      "monthly_claims": 1200,
       "daily_checks": 200,
       "rate_per_minute": 20,
       "api_keys": 10
+    },
+    {
+      "id": "business",
+      "name": "Business",
+      "summary": "For apps and websites that check claims through the API all day.",
+      "price_usd": 149,
+      "monthly_claims": 4000,
+      "daily_checks": 400,
+      "rate_per_minute": 30,
+      "api_keys": 25
     }
   ]
 }

@@ -20,7 +20,8 @@ from app.billing import (
     parse_event,
     signature_ok,
 )
-from app.plans import load_plans
+from app.config import startup_problems
+from app.plans import PLANS_PATH, load_plans
 
 SECRET = BILLING["paddle_webhook_secret"]
 START = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
@@ -64,6 +65,60 @@ def test_other_signatures_are_refused(header, body, secret, late_s):
 )
 def test_money(amount, currency, shown):
     assert money(amount, currency) == shown
+
+
+# ---- the plans file
+def plans_file(tmp_path, *changes: dict | None):
+    """A copy of plans.json with changes to its first plans, in order; None removes a plan."""
+    plans = json.loads(PLANS_PATH.read_text(encoding="utf-8"))["plans"]
+    changed = [p | c for p, c in zip(plans, changes, strict=False) if c is not None]
+    path = tmp_path / "plans.json"
+    path.write_text(json.dumps({"plans": changed + plans[len(changes) :]}), encoding="utf-8")
+    return path
+
+
+def test_another_plan_needs_only_the_file(tmp_path):
+    path = plans_file(tmp_path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    more = {"id": "max", "name": "Max", "price_usd": 298, "monthly_claims": 8000}
+    data["plans"].append(data["plans"][-1] | more)  # the same limits and price per claim are fine
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert list(load_plans(path)) == ["free", "plus", "pro", "business", "max"]
+
+
+@pytest.mark.parametrize(
+    "changes, reason",
+    [
+        ([None], "the first plan must be 'free' with price 0"),
+        ([{"price_usd": 1}], "the first plan must be 'free' with price 0"),
+        ([{}, {"id": "free"}], "plan ids must be unique"),
+        ([{}, {"price_usd": 0}], "'plus' must cost more than 'free', the plan before it: $0 is"),
+        ([{}, {}, {"price_usd": 12}], "'pro' must cost more than 'plus', the plan before it: $12"),
+        ([{}, {}, {}, {"price_usd": 48.5}], "'business' must cost more than 'pro'"),
+        ([{}, {"api_keys": 0}], "its api_keys is lower: 0 instead of at least 1"),
+        ([{}, {}, {"daily_checks": 49}], "'pro' costs more than 'plus' but its daily_checks is"),
+        ([{}, {}, {"rate_per_minute": 9}], "rate_per_minute is lower: 9 instead of at least 10"),
+        ([{}, {}, {"monthly_claims": 249}], "monthly_claims is lower: 249 instead of at least"),
+        (
+            [{}, {}, {"monthly_claims": 1000}],
+            "a claim costs more with 'pro' than with 'plus': $0.0490 against $0.0480",
+        ),
+        ([{"summary": ""}], "plans.0.summary: String should have at least 1 character"),
+        ([{}, {"monthly_claims": 0}], "plans.1.monthly_claims: Input should be greater than"),
+    ],
+)
+def test_a_wrong_plans_file_says_what_is_wrong(tmp_path, changes, reason):
+    with pytest.raises(ValueError) as e:
+        load_plans(plans_file(tmp_path, *changes))
+    assert str(e.value).startswith("plans.json: ") and reason in str(e.value)
+
+
+def test_the_app_does_not_start_with_a_wrong_plans_file(tmp_path, monkeypatch):
+    path = plans_file(tmp_path, {}, {"price_usd": 0})
+    monkeypatch.setattr("app.config.load_plans", lambda: load_plans(path))
+    for settings in (plain_settings(), plain_settings(**BILLING)):
+        [problem] = startup_problems(settings)
+        assert "'plus' must cost more than 'free'" in problem
 
 
 # ---- a stand-in for Paddle
@@ -214,14 +269,17 @@ def test_plans_and_health(shop, open_site):
     assert shop.get("/health").json()["billing"] is True
 
 
-def test_without_billing_only_the_free_plan_is_shown(open_site):
+def test_without_billing_all_plans_are_shown_but_none_can_be_bought(open_site):
     site = open_site()
     data = site.get("/plans").json()
-    assert not data["billing"] and [p["id"] for p in data["plans"]] == ["free"]
-    assert data["paddle"] is None
+    assert data["billing"] is False and data["paddle"] is None
+    assert [p["id"] for p in data["plans"]] == ["free", "plus", "pro", "business"]
+    assert all(p["summary"] for p in data["plans"])
     site.signup()
-    for path in ("checkout", "upgrade", "upgrade/preview", "portal", "webhook"):
-        assert site.post(f"/billing/{path}", {"plan": "plus"}).status_code == 404
+    for plan in load_plans():
+        for path in ("checkout", "upgrade", "upgrade/preview", "portal", "webhook"):
+            assert site.post(f"/billing/{path}", {"plan": plan}).status_code == 404
+    assert site.me()["plan"]["id"] == "free"
 
 
 def test_buying_a_plan(shop):
@@ -423,6 +481,14 @@ def test_the_plans_limits_apply(shop):
     assert r.status_code == 409 and "3 API keys" in r.json()["detail"]
     codes = [shop.check().status_code for _ in range(11)]
     assert codes == [202] * 10 + [429]  # 10 per minute on Plus, 5 on Free
+
+
+def test_buying_the_largest_plan(shop):
+    assert shop.post("/billing/checkout", {"plan": "business"}).status_code == 200
+    assert shop.paddle.requests[-1][2]["items"] == [{"price_id": "pri_3", "quantity": 1}]
+    me = shop.subscribed(price="pri_3")
+    assert me["plan"] == load_plans()["business"].model_dump()
+    assert me["usage"]["claims_remaining"] == 4000
 
 
 @pytest.mark.parametrize("plan", ["free", "gold", ""])

@@ -10,16 +10,39 @@ or set `ACCOUNTS_ENABLED=false`.
 
 ## Plans
 
-Limits and prices are in [`backend/seed/plans.json`](../backend/seed/plans.json). **The prices and
-limits there are placeholders: decide on them before you sell anything.**
+The plans are in [`backend/seed/plans.json`](../backend/seed/plans.json). **The prices and limits
+there are a proposal: decide on them before you sell anything.**
+
+| Plan | A month | Claims a month | Checks a day | Checks a minute | API keys |
+| --- | --- | --- | --- | --- | --- |
+| Free | $0 | 30 | 10 | 5 | 1 |
+| Plus | $12 | 250 | 50 | 10 | 3 |
+| Pro | $49 | 1,200 | 200 | 20 | 10 |
+| Business | $149 | 4,000 | 400 | 30 | 25 |
+
+What checks cost you is shown at `/admin` (per month and account) and under "Model trace" of each
+result, and Paddle keeps a fee of every payment. A price should still cover both when a customer uses
+every claim of the plan.
 
 | Setting | Meaning |
 | --- | --- |
+| `summary` | Who the plan is for, in one short sentence. Shown on the pricing page |
 | `monthly_claims` | Claims per calendar month (UTC), shared by the website and the account's API keys |
 | `daily_checks` | Checks per UTC day |
 | `rate_per_minute` | Checks per minute |
 | `api_keys` | Active API keys |
 | `price_usd` | Shown on the pricing page. Paddle charges the price behind `PADDLE_PRICE_IDS`, so keep both equal |
+
+To add a plan, or to change a limit or a price, edit that file and restart; the pricing page follows by
+itself. While billing is on, a new plan also needs a price in `PADDLE_PRICE_IDS`. The app does not start,
+and says why, when the plans break one of these rules:
+
+- The first plan is `free` and costs nothing. After it, every plan costs more than the one before.
+- No limit gets smaller in a dearer plan.
+- A claim never costs more in a dearer paid plan than in the one before it.
+
+`GET /api/plans` always lists all plans. While billing is off, `billing` in it is `false`: the pricing
+page then shows the paid plans as "Not on sale yet", and the server refuses to sell them.
 
 What counts:
 
@@ -40,7 +63,8 @@ group can never use up another's:
 | `API_DAILY_CHECK_CAP` | API keys you made yourself at `/admin` | 150 |
 
 **Raise `PAID_DAILY_CHECK_CAP` as you sell more plans**, or paying customers can be refused because of
-each other. The app does not start to sell when it is below the largest plan's `daily_checks`.
+each other: one Business customer may use 400 checks a day, most of the default. The app does not
+start to sell when it is below the largest plan's `daily_checks`.
 
 ## Email
 
@@ -77,7 +101,7 @@ with separate keys.
    PADDLE_API_KEY=...
    PADDLE_WEBHOOK_SECRET=...
    PADDLE_CLIENT_TOKEN=...
-   PADDLE_PRICE_IDS={"plus":"pri_...","pro":"pri_..."}
+   PADDLE_PRICE_IDS={"plus":"pri_...","pro":"pri_...","business":"pri_..."}
    PAID_DAILY_CHECK_CAP=500
    SHARE_CACHE_BETWEEN_CUSTOMERS=false
    ```
@@ -109,7 +133,7 @@ How it works:
   or see invoices they use Paddle's customer portal. To move to a lower plan they cancel and choose the
   lower one when the paid period ends.
 - After a price change, list the new price first and keep the old one, so that existing customers keep
-  their plan: `{"plus":["pri_new","pri_old"],"pro":"pri_..."}`.
+  their plan: `"plus":["pri_new","pri_old"]`.
 
 Not tested yet: everything above ran against a stand-in for Paddle's API, not against Paddle itself.
 Buy, upgrade and cancel a plan in the sandbox before going live. You also need terms of service, a
