@@ -78,6 +78,10 @@ class V1Claim(BaseModel):
     explanation: str
     models_agreed: bool = Field(description="Both independent models reached the same verdict")
     search: SearchRoute = Field(description="Where the sources came from: web, news or mixed")
+    failed: bool = Field(
+        description="This claim could not be checked (for example, the search was down). It has "
+        "no real verdict and is not counted. The other claims of the check are fine"
+    )
     checked_at: str = Field(
         description="When the evidence was gathered. Earlier than the check itself when a recent "
         "result for the same claim was reused; send fresh=true to avoid that"
@@ -149,6 +153,7 @@ def to_v1(record: CheckRecord) -> V1Check:
                 explanation=final.explanation,
                 models_agreed=c.result.agreed,
                 search=c.search,
+                failed=c.failed,
                 checked_at=c.cached_at or record.created_at,
                 sources=[
                     V1Source(

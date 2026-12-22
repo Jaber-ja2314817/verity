@@ -330,6 +330,19 @@ def test_fresh_is_passed_on_and_reused_results_show_their_date(env):
         assert body["claims"][0]["checked_at"] == body["created_at"]
 
 
+def test_a_claim_that_could_not_be_checked_is_marked():
+    v = verdict("UNVERIFIED", 0, ())
+    result = JuryResult(draft=v, jury=v, agreed=True, debated=False, final=v)
+    record = CheckRecord(
+        id="x", created_at="2026-12-22T00:00:00+00:00", status="done", input_type="text",
+        input_preview="x", claims=[
+            ClaimResult(id=i, text="c", queries=[], evidence=[], result=result, failed=i == 2)
+            for i in (1, 2)
+        ],
+    )  # fmt: skip
+    assert [c.failed for c in to_v1(record).claims] == [False, True]
+
+
 def test_claims_over_the_limit_say_so():
     record = CheckRecord(
         id="x", created_at="2026-12-22T00:00:00+00:00", status="done", input_type="text",

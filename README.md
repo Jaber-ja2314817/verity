@@ -20,9 +20,15 @@ that are verified against their sources and a jury of two NVIDIA Nemotron models
   again with the queries they ask for and Ultra makes the final ruling. Every result shows whether
   the jury agreed.
 - **Fully auditable.** The model trace lists every AI call: which Nemotron model, which step,
-  tokens, time and cost. A typical check takes 10–30 seconds and costs under half a cent per claim.
-- **Measured, not claimed.** A benchmark page compares a single model with the jury on a labeled
-  test set.
+  tokens, time and cost, and the cost of the web searches. A typical check takes 10–30 seconds.
+- **Repeated claims are reused.** A claim checked before gets its earlier verdict with the date of
+  that check: up to a week for settled facts, a few hours for recent events. "Check again" forces a
+  new check.
+- **Measured, not claimed.** A benchmark page compares a single model with the jury on a test set, and
+  scores search and judging separately.
+- **An API and accounts.** Other apps can check claims through [`/v1`](docs/API.md). Visitors can sign
+  up for a monthly allowance, a history and API keys, and paid plans can be switched on
+  ([docs/ACCOUNTS.md](docs/ACCOUNTS.md)).
 
 ## How we use NVIDIA Nemotron on Nebius Token Factory
 
@@ -55,6 +61,19 @@ tool call, optional tool call, or JSON parsed from text.
   of reliable domains.
 - **Extract** for article URLs, and **favicons** for the source list.
 - Tavily's AI answer (`include_answer`) is never used: all reasoning is done by Nemotron.
+- Optionally, recent events go to a **news search** instead (Tavily news, GDELT, GNews or
+  NewsData.io): see [docs/DEV_NEWS_SEARCH.md](docs/DEV_NEWS_SEARCH.md).
+
+## What a claim costs
+
+| | Per claim | Where it comes from |
+|---|---|---|
+| Nemotron models | about $0.004 | average of the published benchmark run (jury) |
+| Tavily search | about $0.024 | 3 basic searches at $0.008 each, pay as you go |
+| A claim reused from the cache | $0 | no search; the text it is in still needs its claims extracted |
+
+Search is by far the larger part, which is why results are cached. The numbers for each check are in
+its model trace, and `GET /api/admin/usage` adds them up per month and customer.
 
 ## Architecture
 
@@ -84,8 +103,11 @@ flowchart TD
   full result. This suits serverless hosting, where work left running after a response may be paused.
 - Web content is treated as untrusted data: it is tagged in prompts, the models are told never to
   follow instructions inside sources, and every quote shown is checked by code.
-- Protection: 5 checks per visitor per 10 minutes, 150 checks per day overall, at most 3 claims and
-  2 extra queries per check, and a 240-second time limit.
+- Protection: 5 checks per visitor per 10 minutes, 150 checks per day each for visitors, members and
+  the API, at most 3 claims and 2 extra queries per claim, and a 240-second time limit. Limits are
+  counted in the database, so they hold however many servers are running.
+- Storage: Postgres when `DATABASE_URL` is set, else a local SQLite file. Both run the same queries
+  and the same tests.
 
 ## Benchmark
 
@@ -109,6 +131,9 @@ make dev                # backend on :8000, frontend on http://localhost:5173
 make test               # pytest + ruff + TypeScript + Vitest
 ```
 
+Set `TEST_DATABASE_URL` to a Postgres server to run the database tests on it as well (each test uses a
+schema of its own and removes it). CI does this on every push.
+
 To run it the way Vercel does: `npm i -g vercel`, then `vercel dev --local` from the repo root
 (http://localhost:3000).
 
@@ -125,6 +150,7 @@ and root `./` (`vercel.json` defines both services), and add these environment v
 | `TAVILY_API_KEY` | your Tavily API key |
 | `MODEL_FAST` | `nvidia/Nemotron-3_5-Lightning` |
 | `MODEL_JUDGE` | `nvidia/Nemotron-3-Ultra-550b-a55b` |
+| `DATABASE_URL` | optional: a Postgres address (for example Neon). Without it, Vercel forgets checks, limits and API keys, and accounts are off |
 
 Every other setting has a default (see `.env.example`). After deploying, `/api/health` should list
 both models.
@@ -139,8 +165,8 @@ scripts for a Nebius AI Cloud Serverless Endpoint, which the live demo does not 
   for your own reading, not a final answer.
 - Not for medical, legal or financial decisions.
 - English is the best tested language.
-- Past checks are stored per server instance, so share links can stop working after a redeploy or
-  when the host shuts an idle instance down.
+- Without `DATABASE_URL`, past checks are stored per server instance, so share links can stop working
+  after a redeploy or when the host shuts an idle instance down.
 
 ## License and team
 
