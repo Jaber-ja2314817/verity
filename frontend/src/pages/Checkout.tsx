@@ -87,7 +87,7 @@ function CheckoutPage() {
       <p className="mt-4 text-sm text-muted">
         {data && !data.paddle ? "This site does not take payments." : "There is nothing to pay here."}{" "}
         <Link to="/pricing" className={link}>
-          {data && !data.paddle ? "See the free account" : "Choose a plan"}
+          {data && !data.paddle ? "See the plans" : "Choose a plan"}
         </Link>
       </p>
     );

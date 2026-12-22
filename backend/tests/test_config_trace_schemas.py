@@ -56,7 +56,7 @@ def test_accounts_are_on_only_where_they_can_be_kept(monkeypatch):
 
 BILLING = dict(
     paddle_api_key="k", paddle_webhook_secret="w", paddle_client_token="c",
-    paddle_price_ids={"plus": "pri_1", "pro": "pri_2"}, accounts_enabled=True,
+    paddle_price_ids={"plus": "pri_1", "pro": "pri_2", "business": "pri_3"}, accounts_enabled=True,
     public_url="https://verity.example", share_cache_between_customers=False,
 )  # fmt: skip
 
@@ -70,10 +70,10 @@ def test_complete_billing_settings_have_no_problems():
     [
         ({"paddle_webhook_secret": ""}, "PADDLE_WEBHOOK_SECRET"),
         ({"paddle_client_token": " "}, "PADDLE_CLIENT_TOKEN"),
-        ({"paddle_price_ids": {"plus": "pri_1"}}, "no price for: pro"),
+        ({"paddle_price_ids": {"plus": "pri_1", "pro": "pri_2"}}, "no price for: business"),
         ({"accounts_enabled": False}, "ACCOUNTS_ENABLED"),
         ({"public_url": ""}, "PUBLIC_URL"),
-        ({"paid_daily_check_cap": 199}, "PAID_DAILY_CHECK_CAP"),
+        ({"paid_daily_check_cap": 399}, "PAID_DAILY_CHECK_CAP"),
         ({"share_cache_between_customers": None}, "SHARE_CACHE_BETWEEN_CUSTOMERS"),
         ({"news_provider": "gnews", "news_api_key": "n"}, "NEWS_COMMERCIAL_LICENSE"),
         ({"news_provider": "newsdata", "news_api_key": "n"}, "NEWS_COMMERCIAL_LICENSE"),

@@ -269,12 +269,12 @@ def create_account_router(get_state: Callable[[], Any]) -> APIRouter:
 
     @router.get("/plans")
     async def plans():
+        """Every plan, also while none can be bought: `billing` says whether they can."""
         s = get_state().settings
-        shown = [p for p in load_plans().values() if s.billing_on or p.price_usd == 0]
         paddle = {"environment": s.paddle_environment, "client_token": s.paddle_client_token}
         return {
             "billing": s.billing_on,
-            "plans": [plan_json(p) for p in shown],
+            "plans": [plan_json(p) for p in load_plans().values()],
             "paddle": paddle if s.billing_on else None,
         }
 

@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import { api, billingApi } from "../../api";
 import { formatDay } from "../../lib/format";
 import { leaveTo } from "../../lib/leave";
-import { blockedReason, formatPrice, planMove, subscriptionNote, usagePercent } from "../../lib/plans";
+import { blockedReason, formatPrice, num, planMove, subscriptionNote, usagePercent } from "../../lib/plans";
 import { useSite } from "../../lib/site";
 import { ghost, link } from "../../lib/ui";
 import { useAction } from "../../lib/useAction";
@@ -12,8 +12,6 @@ import { FormError } from "../fields";
 import LoadError from "../LoadError";
 import PlanButton from "../PlanButton";
 import Section from "./Section";
-
-const num = (n: number) => n.toLocaleString("en-US");
 
 function UsageBar({ me }: { me: Me }) {
   const { claims_used, claims_remaining, claims_reset_at, checks_today } = me.usage;
@@ -43,13 +41,13 @@ function UsageBar({ me }: { me: Me }) {
   );
 }
 
-/** Higher plans with their price; nothing when there are none. */
+/** Higher plans with their price; nothing when there are none. Only used while billing is on. */
 function HigherPlans({ me }: { me: Me }) {
   const { data, error, reload } = useLoad(api.plans);
   if (error) return <LoadError text={error} onRetry={reload} />;
   const higher = data?.plans.filter((p) => p.price_usd > me.plan.price_usd) ?? [];
   if (higher.length === 0) return null;
-  const moves = higher.map((plan) => ({ plan, move: planMove(plan, me) }));
+  const moves = higher.map((plan) => ({ plan, move: planMove(plan, me, true) }));
   if (moves.some((m) => m.move === "blocked"))
     return <p className="text-sm text-muted">{blockedReason(me.subscription)}</p>;
   return (

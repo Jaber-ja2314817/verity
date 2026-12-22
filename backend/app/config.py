@@ -221,6 +221,10 @@ def startup_problems(s: Settings) -> list[str]:
         problems.append("EMAIL_FROM is not set (SMTP_HOST is set)")
     if (s.email_on or s.billing_on) and not s.public_url.startswith(("http://", "https://")):
         problems.append("PUBLIC_URL must be the site's address (email or billing is on)")
+    try:
+        load_plans()
+    except ValueError as e:
+        return [*problems, str(e)]  # what is wrong with billing depends on the plans
     if s.billing_on:
         problems += billing_problems(s)
     return problems
