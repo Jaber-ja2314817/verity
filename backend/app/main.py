@@ -18,10 +18,12 @@ from .llm import LLM
 from .news import news_from_settings
 from .pipeline import orchestrator
 from .pipeline.orchestrator import Deps
-from .ratelimit import RateLimiter, RateLimitExceeded, client_ip
+from .plans import Plan, plan_or_free
+from .ratelimit import rate_limit_ip
 from .schemas import CheckRecord, CheckRequest, validate_check_request
 from .search import Search
 from .store import Store, make_store, new_id, utc_now
+from .usage import Refused, site_quota
 
 log = logging.getLogger("verity")
 
@@ -124,12 +126,6 @@ def create_app(
         app.state.settings = s
         app.state.store = st
         app.state.events = events or EventBus()
-        app.state.limiter = RateLimiter(
-            st,
-            per_ip=s.rate_limit_per_ip,
-            window_s=s.rate_limit_window_seconds,
-            daily_cap=s.daily_check_cap,
-        )
         app.state.deps = Deps(
             settings=s,
             llm=llm
@@ -161,6 +157,7 @@ def create_app(
         # With a shared database another instance may be running a young check right now.
         stale_age = 2 * s.check_timeout_seconds if s.database_url else 0
         stale = await st.fail_unfinished(INTERRUPTED_MESSAGE, older_than_s=stale_age)
+        await st.sweep()
         if stale:
             log.warning("marked %d unfinished checks from a previous run as failed", len(stale))
         log.info("Verity started (fast=%s, judge=%s)", s.model_fast, s.model_judge)
@@ -197,22 +194,13 @@ def create_app(
     async def admit(
         body: CheckRequest, request: Request
     ) -> tuple[CheckRecord, CheckRequest] | JSONResponse:
-        """Validate, rate-limit and save a new check. A JSONResponse means it was refused."""
+        """Validate a new check, count it against the limits and save it. A JSONResponse means
+        it was refused."""
         state = request.app.state
         try:
             req = validate_check_request(body, state.settings.max_input_chars)
         except ValueError as e:
             return JSONResponse({"detail": str(e)}, status_code=400)
-
-        ip = client_ip(request, state.settings.trusted_proxy_hops)
-        try:
-            await state.limiter.acquire(ip)
-        except RateLimitExceeded as e:
-            return JSONResponse(
-                {"detail": e.message},
-                status_code=429,
-                headers={"Retry-After": str(e.retry_after)},
-            )
 
         submitted = req.text or req.url or ""
         record = CheckRecord(
@@ -223,7 +211,17 @@ def create_app(
             input_preview=submitted[:300],
             input=submitted,
         )
-        await state.store.save_check(record)
+        quota = site_quota(
+            state.settings, rate_limit_ip(request, state.settings.trusted_proxy_hops)
+        )
+        try:
+            await state.store.admit(record, quota, state.settings.max_claims)
+        except Refused as e:
+            return JSONResponse(
+                {"detail": e.message},
+                status_code=e.status,
+                headers={"Retry-After": str(e.retry_after)},
+            )
         return record, req
 
     def start(state: Any, record: CheckRecord, req: CheckRequest) -> None:
@@ -235,7 +233,10 @@ def create_app(
         task.add_done_callback(lambda _: state.active_ids.discard(record.id))
         log.info("check %s queued (%s)", record.id, record.input_type)
 
-    app.mount("/v1", create_v1_app(lambda: app.state, start))
+    async def plan_of(state: Any, user_id: str) -> Plan:
+        return plan_or_free(None)
+
+    app.mount("/v1", create_v1_app(lambda: app.state, start, plan_of))
     app.include_router(create_admin_router(lambda: app.state))
 
     @app.post("/api/checks", status_code=202)

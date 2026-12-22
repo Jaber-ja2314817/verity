@@ -100,6 +100,8 @@ class ClaimResult(BaseModel):
     evidence: list[Evidence]
     result: JuryResult
     search: SearchRoute = "web"  # where the sources came from (missing on older checks)
+    failed: bool = False  # checking this claim failed; it uses no allowance
+    cached_at: str | None = None  # set when an earlier result was reused: when it was checked
 
 
 class TraceEntry(BaseModel):
@@ -122,15 +124,18 @@ class CheckRecord(BaseModel):
     claims: list[ClaimResult] = []
     skipped_claims: list[ExtractedClaim] = []
     trace: list[TraceEntry] = []
-    totals: dict = {}  # tokens, cost_usd, duration_s, model_calls
+    totals: dict = {}  # Trace.totals() plus duration_s
     error: str | None = None
     api_key_id: str | None = None  # set for checks made through the API: they stay private
+    claim_limit: int | None = None  # claims this check may use (its reserved allowance)
+    claims_counted: int | None = None  # claims it used once finished (0 for a failed check)
 
 
 class CheckRequest(BaseModel):
     text: str | None = None
     url: str | None = None  # exactly one of text/url must be set
     mode: SearchMode = "auto"  # auto: news for recent events; news: always; web: never
+    fresh: bool = False  # true: check again even if the same claim was checked recently
 
 
 MIN_TEXT_CHARS = 20
@@ -148,9 +153,9 @@ def validate_check_request(req: CheckRequest, max_input_chars: int) -> CheckRequ
             raise ValueError(f"Text is too short (minimum {MIN_TEXT_CHARS} characters).")
         if len(text) > max_input_chars:
             raise ValueError(f"Text is too long (maximum {max_input_chars} characters).")
-        return CheckRequest(text=text, mode=req.mode)
+        return CheckRequest(text=text, mode=req.mode, fresh=req.fresh)
     if not url.startswith(("http://", "https://")):
         raise ValueError("URL must start with http:// or https://.")
     if len(url) > MAX_URL_CHARS:
         raise ValueError(f"URL is too long (maximum {MAX_URL_CHARS} characters).")
-    return CheckRequest(url=url, mode=req.mode)
+    return CheckRequest(url=url, mode=req.mode, fresh=req.fresh)

@@ -1,4 +1,3 @@
-import asyncio
 from datetime import UTC, datetime
 
 import pytest
@@ -7,15 +6,9 @@ from starlette.requests import Request
 
 from app.events import EventBus
 from app.main import create_app
-from app.ratelimit import (
-    SWEEP_KEYS,
-    RateLimiter,
-    RateLimitExceeded,
-    SlidingWindow,
-    client_ip,
-    seconds_until_utc_midnight,
-)
+from app.ratelimit import client_ip, rate_limit_ip
 from app.store import Store
+from app.usage import month_of, seconds_until_next_month, seconds_until_utc_midnight
 from tests.test_api import GOOD_TEXT, RecordingRunCheck, make_settings
 
 
@@ -122,50 +115,44 @@ def test_client_ip_counts_trusted_hops_from_the_right(forwarded, hops, expected)
     assert client_ip(_request(*forwarded), hops) == expected
 
 
-def test_sliding_window_expires_old_hits():
-    now = [1000.0]
-    window = SlidingWindow(limit=2, window_s=60, clock=lambda: now[0])
-    window.hit("a")
-    now[0] += 30
-    window.hit("a")
-    assert window.retry_after("a") == 30
-    assert window.retry_after("b") is None
-    now[0] += 31
-    assert window.retry_after("a") is None
+@pytest.mark.parametrize(
+    "ip, key",
+    [
+        ("1.2.3.4", "1.2.3.4"),
+        ("::ffff:1.2.3.4", "1.2.3.4"),  # the same visitor through an IPv6 socket
+        ("2001:db8:1:2:aaaa::1", "2001:db8:1:2::/64"),
+        ("2001:db8:1:2:bbbb::2", "2001:db8:1:2::/64"),  # same network, same key
+        ("2001:db8:1:3::1", "2001:db8:1:3::/64"),
+        ("testclient", "testclient"),
+        ("x" * 500, "x" * 64),
+    ],
+)
+def test_rate_limit_ip_groups_ipv6_by_network(ip, key):
+    assert rate_limit_ip(_request(ip)) == key
 
 
-def test_seconds_until_utc_midnight():
-    assert seconds_until_utc_midnight(datetime(2026, 10, 14, 23, 59, 0, tzinfo=UTC)) == 60
+def test_new_ipv6_addresses_do_not_escape_the_limit(make_client):
+    with make_client(rate_limit_per_ip=1) as client:
+        assert post(client, "2001:db8:1:2::1").status_code == 202
+        assert post(client, "2001:db8:1:2::2").status_code == 429
+        assert post(client, "2001:db8:1:9::1").status_code == 202
 
 
-async def test_concurrent_acquires_cannot_exceed_limits(tmp_path):
-    store = Store(tmp_path)
-    limiter = RateLimiter(store, per_ip=2, window_s=60, daily_cap=3)
-    same_ip = await asyncio.gather(*(limiter.acquire("1.1.1.1") for _ in range(5)),
-                                   return_exceptions=True)  # fmt: skip
-    assert sum(r is None for r in same_ip) == 2
-    others = await asyncio.gather(*(limiter.acquire(f"9.9.9.{i}") for i in range(5)),
-                                  return_exceptions=True)  # fmt: skip
-    assert sum(r is None for r in others) == 1  # daily cap 3 in total
-    assert await store.daily_count() == 3
-    store.close()
+def test_the_limit_holds_across_server_instances(make_client):
+    with make_client(rate_limit_per_ip=2) as one, make_client(rate_limit_per_ip=2) as two:
+        assert [post(c, "1.1.1.1").status_code for c in (one, two, one, two)] == [
+            202, 202, 429, 429,
+        ]  # fmt: skip
 
 
-async def test_daily_cap_rejection_does_not_use_the_ip_window(tmp_path):
-    store = Store(tmp_path)
-    limiter = RateLimiter(store, per_ip=1, window_s=60, daily_cap=0)
-    for _ in range(3):
-        with pytest.raises(RateLimitExceeded, match="today's free limit"):
-            await limiter.acquire("1.1.1.1")
-    assert limiter.window.retry_after("1.1.1.1") is None
-    store.close()
+def test_refused_requests_do_not_use_the_ip_window(make_client):
+    with make_client(rate_limit_per_ip=1, daily_check_cap=0) as client:
+        for _ in range(3):
+            assert "today's free limit" in post(client).json()["detail"]
 
 
-def test_sliding_window_sweeps_expired_keys():
-    now = [0.0]
-    window = SlidingWindow(limit=1, window_s=10, clock=lambda: now[0])
-    for i in range(SWEEP_KEYS):
-        window.hit(f"ip{i}")
-    now[0] += 11
-    window.hit("fresh")
-    assert set(window._hits) == {"fresh"}
+def test_periods():
+    late = datetime(2026, 12, 31, 23, 59, 0, tzinfo=UTC)
+    assert seconds_until_utc_midnight(late) == seconds_until_next_month(late) == 60
+    assert month_of(late) == "2026-12"
+    assert seconds_until_next_month(datetime(2027, 2, 1, tzinfo=UTC)) == 28 * 86400

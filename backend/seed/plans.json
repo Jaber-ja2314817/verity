@@ -1,0 +1,31 @@
+{
+  "plans": [
+    {
+      "id": "free",
+      "name": "Free",
+      "price_usd": 0,
+      "monthly_claims": 30,
+      "daily_checks": 10,
+      "rate_per_minute": 5,
+      "api_keys": 1
+    },
+    {
+      "id": "plus",
+      "name": "Plus",
+      "price_usd": 12,
+      "monthly_claims": 250,
+      "daily_checks": 50,
+      "rate_per_minute": 10,
+      "api_keys": 3
+    },
+    {
+      "id": "pro",
+      "name": "Pro",
+      "price_usd": 49,
+      "monthly_claims": 1000,
+      "daily_checks": 200,
+      "rate_per_minute": 20,
+      "api_keys": 10
+    }
+  ]
+}

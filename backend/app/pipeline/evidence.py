@@ -72,6 +72,7 @@ def outlet_count(evidence: list[Evidence]) -> int:
     """Distinct sites with a verified quote that takes a side (mirror copies count once)."""
     return len({_site(e.source.domain) for e in usable(evidence)})
 
+
 DOUBLE_QUOTES = str.maketrans({'"': "'", "\u201c": "'", "\u201d": "'"})
 
 

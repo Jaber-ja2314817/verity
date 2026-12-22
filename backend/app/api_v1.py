@@ -6,10 +6,10 @@ mounted sub-app does not share app.state with the app it is mounted in.
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -17,7 +17,8 @@ from pydantic import BaseModel, Field
 
 from .apikeys import LISTED_PREFIX_CHARS, ApiKey, hash_key, is_admin, new_key
 from .pipeline.evidence import usable
-from .ratelimit import DAILY_CAP_MESSAGE, SlidingWindow, client_ip, seconds_until_utc_midnight
+from .plans import Plan
+from .ratelimit import rate_limit_ip
 from .schemas import (
     CheckRecord,
     CheckRequest,
@@ -29,11 +30,22 @@ from .schemas import (
     validate_check_request,
 )
 from .store import new_id, utc_now
+from .usage import (
+    Quota,
+    Refused,
+    checks_scope,
+    claims_scope,
+    day_of,
+    key_owner,
+    key_quota,
+    month_of,
+)
 
 WAIT_POLL_SECONDS = 0.5
+MONTH = r"^\d{4}-(0[1-9]|1[0-2])$"
 ADMIN_FAILURES = 10  # wrong admin secrets per IP per window
 ADMIN_WINDOW_SECONDS = 600
-QUOTA_MESSAGE = "This API key has used its daily quota. It resets at 00:00 UTC."
+OVER_LIMIT = "Checkable, but over the number of claims this check could use. Send it on its own."
 INVALID_KEY_MESSAGE = "Missing or invalid API key. Send it as 'Authorization: Bearer vrt_...'."
 DESCRIPTION = """
 Check claims, headlines and articles against the web and the news.
@@ -66,6 +78,10 @@ class V1Claim(BaseModel):
     explanation: str
     models_agreed: bool = Field(description="Both independent models reached the same verdict")
     search: SearchRoute = Field(description="Where the sources came from: web, news or mixed")
+    checked_at: str = Field(
+        description="When the evidence was gathered. Earlier than the check itself when a recent "
+        "result for the same claim was reused; send fresh=true to avoid that"
+    )
     sources: list[V1Source]
 
 
@@ -81,6 +97,9 @@ class V1Check(BaseModel):
     language: str | None = None
     error: str | None = None
     duration_s: float | None = None
+    claims_counted: int | None = Field(
+        default=None, description="Claims this check used from your monthly allowance"
+    )
     claims: list[V1Claim] = []
     skipped_claims: list[V1SkippedClaim] = []
 
@@ -95,15 +114,25 @@ class V1CheckRequest(BaseModel):
         description="auto: news search for recent events, web for settled facts; "
         "news: news first; web: web search only",
     )
+    fresh: bool = Field(
+        default=False,
+        description="true: search again even if the same claim was checked recently",
+    )
 
 
 class V1Usage(BaseModel):
     key_id: str
     name: str
     rate_per_minute: int
-    daily_quota: int
+    daily_quota: int = Field(description="Checks per UTC day")
     used_today: int
     remaining_today: int
+    month: str = Field(description="The current calendar month in UTC, YYYY-MM")
+    monthly_claims: int | None = Field(description="Claims per month; null means no limit")
+    claims_used: int = Field(
+        description="Claims used this month. A running check counts what it has reserved"
+    )
+    claims_remaining: int | None
 
 
 def to_v1(record: CheckRecord) -> V1Check:
@@ -120,6 +149,7 @@ def to_v1(record: CheckRecord) -> V1Check:
                 explanation=final.explanation,
                 models_agreed=c.result.agreed,
                 search=c.search,
+                checked_at=c.cached_at or record.created_at,
                 sources=[
                     V1Source(
                         id=e.source.id,
@@ -144,9 +174,12 @@ def to_v1(record: CheckRecord) -> V1Check:
         language=record.language,
         error=record.error,
         duration_s=duration if isinstance(duration, int | float) else None,
+        claims_counted=record.claims_counted,
         claims=claims,
         skipped_claims=[
-            V1SkippedClaim(text=s.text, reason=s.reason) for s in record.skipped_claims
+            # A checkable claim is skipped only for lack of room; the model's reason would not say.
+            V1SkippedClaim(text=s.text, reason=OVER_LIMIT if s.checkworthy else s.reason)
+            for s in record.skipped_claims
         ],
     )
 
@@ -163,11 +196,12 @@ async def _wait_until_finished(store: Any, check_id: str, seconds: float) -> Non
 
 # ---- the public API ----
 def create_v1_app(
-    get_state: Callable[[], Any], start: Callable[[Any, CheckRecord, CheckRequest], None]
+    get_state: Callable[[], Any],
+    start: Callable[[Any, CheckRecord, CheckRequest], None],
+    plan_of: Callable[[Any, str], Awaitable[Plan]],
 ) -> FastAPI:
     api = FastAPI(title="Verity API", version="1.0", description=DESCRIPTION)
     bearer = HTTPBearer(auto_error=False, description="Your Verity API key (vrt_...)")
-    windows: dict[str, SlidingWindow] = {}  # per key, in memory (per server instance)
 
     @api.exception_handler(RequestValidationError)
     async def bad_request(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -183,11 +217,11 @@ def create_v1_app(
             raise HTTPException(401, INVALID_KEY_MESSAGE, headers={"WWW-Authenticate": "Bearer"})
         return key
 
-    def window_for(key: ApiKey) -> SlidingWindow:
-        win = windows.get(key.id)
-        if win is None or win.limit != key.rate_per_minute:
-            win = windows[key.id] = SlidingWindow(key.rate_per_minute, 60)
-        return win
+    async def quota_for(key: ApiKey) -> Quota:
+        """An account's key gets that account's plan; other keys have limits of their own."""
+        state = get_state()
+        plan = await plan_of(state, key.user_id) if key.user_id else None
+        return key_quota(state.settings, key, plan)
 
     @api.post(
         "/checks",
@@ -209,38 +243,11 @@ def create_v1_app(
         state = get_state()
         try:
             req = validate_check_request(
-                CheckRequest(text=body.text, url=body.url, mode=body.mode),
+                CheckRequest(text=body.text, url=body.url, mode=body.mode, fresh=body.fresh),
                 state.settings.max_input_chars,
             )
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-
-        win = window_for(key)
-        retry = win.retry_after(key.id)
-        if retry is not None:
-            raise HTTPException(
-                429,
-                f"Rate limit: {key.rate_per_minute} checks per minute for this key.",
-                headers={"Retry-After": str(retry)},
-            )
-        win.hit(key.id)
-        admitted = False
-        try:
-            if not await state.store.try_increment_key_daily(key.id, key.daily_quota):
-                raise HTTPException(
-                    429, QUOTA_MESSAGE,
-                    headers={"Retry-After": str(seconds_until_utc_midnight())},
-                )  # fmt: skip
-            if not await state.store.try_increment_daily(state.settings.daily_check_cap):
-                await state.store.refund_key_daily(key.id)  # not this key's fault
-                raise HTTPException(
-                    503, DAILY_CAP_MESSAGE,
-                    headers={"Retry-After": str(seconds_until_utc_midnight())},
-                )  # fmt: skip
-            admitted = True
-        finally:
-            if not admitted:
-                win.undo(key.id)
 
         submitted = req.text or req.url or ""
         record = CheckRecord(
@@ -252,7 +259,12 @@ def create_v1_app(
             input=submitted,
             api_key_id=key.id,
         )
-        await state.store.save_check(record)
+        try:
+            await state.store.admit(record, await quota_for(key), state.settings.max_claims)
+        except Refused as e:
+            raise HTTPException(
+                e.status, e.message, headers={"Retry-After": str(e.retry_after)}
+            ) from e
         start(state, record, req)
         if wait:
             await _wait_until_finished(state.store, record.id, state.settings.api_wait_seconds)
@@ -269,16 +281,25 @@ def create_v1_app(
             raise HTTPException(404, "Check not found.")
         return to_v1(record)
 
-    @api.get("/usage", response_model=V1Usage, summary="Your key's limits and usage today")
+    @api.get("/usage", response_model=V1Usage, summary="Your key's limits and usage")
     async def usage(key: Annotated[ApiKey, Depends(current_key)]):
-        used = await get_state().store.key_daily_count(key.id)
+        store = get_state().store
+        quota = await quota_for(key)
+        now, daily = store.now(), quota.caps[0].cap
+        used = await store.usage(checks_scope(quota.owner), day_of(now))
+        claims = await store.usage(claims_scope(quota.owner), month_of(now))
+        cap = quota.monthly_claims
         return V1Usage(
             key_id=key.id,
             name=key.name,
-            rate_per_minute=key.rate_per_minute,
-            daily_quota=key.daily_quota,
+            rate_per_minute=quota.rates[0].limit,
+            daily_quota=daily,
             used_today=used,
-            remaining_today=max(0, key.daily_quota - used),
+            remaining_today=max(0, daily - used),
+            month=month_of(now),
+            monthly_claims=cap,
+            claims_used=claims,
+            claims_remaining=None if cap is None else max(0, cap - claims),
         )
 
     return api
@@ -289,24 +310,25 @@ class NewKeyRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     rate_per_minute: int | None = Field(default=None, ge=1, le=600)
     daily_quota: int | None = Field(default=None, ge=1, le=100_000)
+    monthly_claims: int | None = Field(default=None, ge=1, le=10_000_000)
 
 
 def create_admin_router(get_state: Callable[[], Any]) -> APIRouter:
     router = APIRouter(prefix="/api/admin", include_in_schema=False)
-    failures = SlidingWindow(ADMIN_FAILURES, ADMIN_WINDOW_SECONDS)
 
     async def require_admin(request: Request) -> None:
         state = get_state()
         secret = state.settings.admin_secret
         if not secret:
             raise HTTPException(404, "Not found.")  # key management is switched off
-        ip = client_ip(request, state.settings.trusted_proxy_hops)
-        wait = failures.retry_after(ip)
+        bucket = f"admin:{rate_limit_ip(request, state.settings.trusted_proxy_hops)}"
+        # Counted before the secret is compared, so parallel guesses cannot slip past the limit.
+        wait = await state.store.hit(bucket, ADMIN_FAILURES, ADMIN_WINDOW_SECONDS)
         if wait is not None:
             raise HTTPException(429, "Too many attempts.", headers={"Retry-After": str(wait)})
         if not is_admin(request.headers.get("authorization"), secret):
-            failures.hit(ip)
             raise HTTPException(401, "Invalid admin secret.")
+        await state.store.clear_hits(bucket)
 
     @router.post("/keys", status_code=201, dependencies=[Depends(require_admin)])
     async def create_key(body: NewKeyRequest):
@@ -320,6 +342,7 @@ def create_admin_router(get_state: Callable[[], Any]) -> APIRouter:
             created_at=utc_now().isoformat(),
             rate_per_minute=body.rate_per_minute or state.settings.api_default_rate_per_minute,
             daily_quota=body.daily_quota or state.settings.api_default_daily_quota,
+            monthly_claims=body.monthly_claims or state.settings.api_default_monthly_claims,
         )
         await state.store.create_api_key(key, key_hash)
         return {**key.model_dump(), "key": plaintext}
@@ -327,9 +350,43 @@ def create_admin_router(get_state: Callable[[], Any]) -> APIRouter:
     @router.get("/keys", dependencies=[Depends(require_admin)])
     async def list_keys():
         store = get_state().store
+        now = store.now()
         keys = await store.list_api_keys()
-        used = await asyncio.gather(*(store.key_daily_count(k.id) for k in keys))
-        return [{**k.model_dump(), "used_today": n} for k, n in zip(keys, used, strict=True)]
+        today, month = await asyncio.gather(
+            store.usage_by_scope(day_of(now)), store.usage_by_scope(month_of(now))
+        )
+        return [
+            {
+                **k.model_dump(),
+                "used_today": today.get(checks_scope(key_owner(k)), 0),
+                "claims_this_month": month.get(claims_scope(key_owner(k)), 0),
+            }
+            for k in keys
+        ]
+
+    @router.get("/usage", dependencies=[Depends(require_admin)])
+    async def usage_report(month: Annotated[str | None, Query(pattern=MONTH)] = None):
+        """Claims, claims answered from the cache, and what they cost, per owner for one
+        calendar month (default: this one). Owners: `site` (visitors who are not signed in),
+        `user:<id>` (accounts) and `key:<id>` (API keys without an account)."""
+        store = get_state().store
+        month = month or month_of(store.now())
+        rows: dict[str, dict] = {}
+        for scope, amount in (await store.usage_by_scope(month)).items():
+            kind, _, owner = scope.partition(":")
+            row = rows.setdefault(owner, {"owner": owner, "claims": 0, "cached": 0, "cost_usd": 0})
+            if kind in ("claims", "cached"):
+                row[kind] = amount
+            elif kind == "cost":
+                row["cost_usd"] = round(amount / 1_000_000, 6)
+        owners = sorted(rows.values(), key=lambda r: (-r["claims"], r["owner"]))
+        return {
+            "month": month,
+            "claims": sum(r["claims"] for r in owners),
+            "cached": sum(r["cached"] for r in owners),
+            "cost_usd": round(sum(r["cost_usd"] for r in owners), 6),
+            "owners": owners,
+        }
 
     @router.delete("/keys/{key_id}", dependencies=[Depends(require_admin)])
     async def revoke_key(key_id: str):

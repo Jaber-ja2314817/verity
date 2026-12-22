@@ -1,9 +1,16 @@
+import os
+import secrets
 from collections import defaultdict
 
 import pytest
 from pydantic import BaseModel
 
+from app.store import PgStore, Store
 from app.trace import Trace
+
+# e.g. postgresql://postgres@127.0.0.1:5432/postgres. CI sets it; without it, tests that need
+# Postgres are skipped. Every test gets an empty schema of its own.
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
 
 
 class FakeLLM:
@@ -64,3 +71,30 @@ def raw_result(url: str, content: str, score: float = 0.5, title: str = "T") -> 
 @pytest.fixture
 def fake_search() -> FakeSearch:
     return FakeSearch()
+
+
+@pytest.fixture
+def pg_url():
+    """The address of an empty Postgres schema that is dropped after the test."""
+    if not TEST_DATABASE_URL:
+        pytest.skip("TEST_DATABASE_URL is not set")
+    import psycopg
+
+    name = f"t_{secrets.token_hex(8)}"
+    with psycopg.connect(TEST_DATABASE_URL, autocommit=True) as conn:
+        conn.execute(f"CREATE SCHEMA {name}")
+        joiner = "&" if "?" in TEST_DATABASE_URL else "?"
+        yield f"{TEST_DATABASE_URL}{joiner}options=-csearch_path%3D{name}"
+        conn.execute(f"DROP SCHEMA {name} CASCADE")
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+async def any_store(request, tmp_path):
+    """The same test on both databases."""
+    if request.param == "sqlite":
+        store = Store(tmp_path)
+    else:
+        store = PgStore(request.getfixturevalue("pg_url"))
+    await store.init()
+    yield store
+    await store.aclose()

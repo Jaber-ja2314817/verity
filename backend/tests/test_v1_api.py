@@ -2,10 +2,12 @@ import pytest
 from fastapi.testclient import TestClient
 from test_api import GOOD_TEXT, make_settings
 
+from app.api_v1 import to_v1
 from app.apikeys import KEY_PREFIX, bearer_token, hash_key, is_admin, new_key
 from app.events import EventBus
 from app.main import create_app
 from app.schemas import (
+    CheckRecord,
     ClaimResult,
     Evidence,
     ExtractedClaim,
@@ -256,14 +258,88 @@ def test_daily_quota_gives_429_and_usage_shows_it(env):
         assert (usage["used_today"], usage["remaining_today"], usage["daily_quota"]) == (2, 0, 2)
 
 
-def test_site_wide_daily_cap_applies_and_refunds_the_key(env):
+def test_api_wide_daily_cap_applies_and_does_not_use_the_keys_quota(env):
     build, *_ = env
-    with TestClient(build(daily_check_cap=1)) as client:
+    with TestClient(build(api_daily_check_cap=1)) as client:
         key, _ = new_api_key(client, rate_per_minute=100, daily_quota=10)
         assert post(client, key).status_code == 202
         r = post(client, key)
         assert r.status_code == 503 and int(r.headers["retry-after"]) >= 1
-        assert client.get("/v1/usage", headers=auth(key)).json()["used_today"] == 1  # refunded
+        assert client.get("/v1/usage", headers=auth(key)).json()["used_today"] == 1
+
+
+def test_website_visitors_and_api_keys_have_separate_daily_caps(env):
+    build, *_ = env
+    with TestClient(build(daily_check_cap=1, api_daily_check_cap=1)) as client:
+        key, _ = new_api_key(client)
+        assert client.post("/api/checks", json={"text": GOOD_TEXT}).status_code == 202
+        assert client.post("/api/checks", json={"text": GOOD_TEXT}).status_code == 429
+        assert post(client, key).status_code == 202  # the website did not use this up
+
+
+def test_monthly_claims_are_counted_shown_and_limited(env):
+    build, *_ = env
+    with TestClient(build(max_claims=3)) as client:
+        key, created = new_api_key(client, rate_per_minute=100, monthly_claims=2)
+        assert created["monthly_claims"] == 2
+        for n in (1, 2):  # the stand-in pipeline answers one claim per check
+            body = post(client, key, wait="true").json()
+            assert body["claims_counted"] == 1
+            usage = client.get("/v1/usage", headers=auth(key)).json()
+            assert (usage["claims_used"], usage["claims_remaining"]) == (n, 2 - n)
+        assert usage["monthly_claims"] == 2 and len(usage["month"]) == 7
+        r = post(client, key)
+        assert r.status_code == 429 and "2 claims for this month" in r.json()["detail"]
+        assert int(r.headers["retry-after"]) >= 1
+        assert client.get("/v1/usage", headers=auth(key)).json()["used_today"] == 2
+
+
+def test_a_key_without_a_monthly_limit_shows_null(env):
+    build, store, _ = env
+    with TestClient(build()) as client:
+        key, created = new_api_key(client)
+        assert created["monthly_claims"] == 1000  # API_DEFAULT_MONTHLY_CLAIMS
+        client.portal.call(store.db.run, "UPDATE api_keys SET monthly_claims = NULL")
+        usage = client.get("/v1/usage", headers=auth(key)).json()
+        assert usage["monthly_claims"] is None and usage["claims_remaining"] is None
+
+
+def test_admin_sees_claims_and_cost_per_owner(env):
+    build, *_ = env
+    with TestClient(build()) as client:
+        key, created = new_api_key(client)
+        post(client, key, wait="true")
+        report = client.get("/api/admin/usage", headers=ADMIN_HEADERS).json()
+        owner = f"key:{created['id']}"
+        assert report["owners"] == [{"owner": owner, "claims": 1, "cached": 0, "cost_usd": 0.01}]
+        assert (report["claims"], report["cost_usd"]) == (1, 0.01)
+        listed = client.get("/api/admin/keys", headers=ADMIN_HEADERS).json()
+        assert listed[0]["claims_this_month"] == 1 and listed[0]["used_today"] == 1
+        old = client.get("/api/admin/usage?month=2020-01", headers=ADMIN_HEADERS).json()
+        assert old["owners"] == [] and old["month"] == "2020-01"
+        assert client.get("/api/admin/usage?month=x", headers=ADMIN_HEADERS).status_code == 400
+        assert client.get("/api/admin/usage").status_code == 401
+
+
+def test_fresh_is_passed_on_and_reused_results_show_their_date(env):
+    build, store, recorder = env
+    with TestClient(build()) as client:
+        key, _ = new_api_key(client)
+        body = post(client, key, {"text": GOOD_TEXT, "fresh": True}, wait="true").json()
+        assert recorder.reqs[0].fresh is True
+        assert body["claims"][0]["checked_at"] == body["created_at"]
+
+
+def test_claims_over_the_limit_say_so():
+    record = CheckRecord(
+        id="x", created_at="2026-12-22T00:00:00+00:00", status="done", input_type="text",
+        input_preview="x", skipped_claims=[
+            ExtractedClaim(id=4, text="Water is wet.", checkworthy=True, reason="Measurable fact"),
+            ExtractedClaim(id=5, text="I like it.", checkworthy=False, reason="Opinion"),
+        ],
+    )  # fmt: skip
+    over, opinion = to_v1(record).skipped_claims
+    assert "over the number of claims" in over.reason and opinion.reason == "Opinion"
 
 
 def test_v1_docs_are_served_and_list_only_the_public_endpoints(env):

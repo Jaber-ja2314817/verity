@@ -15,10 +15,15 @@ from tavily.errors import TimeoutError as TavilyTimeoutError
 from .reliability import domain_reliability
 from .schemas import Reliability, Source
 from .store import Store
+from .trace import cache_scope, count_search_credits, may_use_cache
 
 log = logging.getLogger(__name__)
 
 TAVILY_TIMEOUT_S = 30
+# Tavily credits per successful request (https://docs.tavily.com/documentation/api-credits).
+BASIC_CREDITS = 1.0
+ADVANCED_CREDITS = 2.0
+EXTRACT_CREDITS = 0.2  # basic extraction: 1 credit per 5 pages
 SEARCH_RETRY_DELAY_S = 1.5
 # asyncio.wait_for raises the builtin; the Tavily client raises its own on its timeout, and
 # UsageLimitExceededError on HTTP 429 (rate limit).
@@ -366,16 +371,21 @@ class Search:
         return params
 
     def _cache_key(self, query: str, params: dict[str, Any]) -> str:
-        """Every request parameter is part of the key, plus a version for the cached shape."""
-        blob = json.dumps({"q": query, "v": 4, **params}, sort_keys=True)
+        """Every request parameter is part of the key, plus a version for the cached shape, and
+        the customer when cached results may not be shared between customers."""
+        scope = {"scope": s} if (s := cache_scope()) else {}
+        blob = json.dumps({"q": query, "v": 4, **params, **scope}, sort_keys=True)
         return hashlib.sha256(blob.encode()).hexdigest()
 
     async def search_web(self, query: str) -> list[RawResult]:
         params = self._params()
         key = self._cache_key(query, params)
-        response = await self.store.cache_get(key, self.cache_hours)
+        response = None
+        if may_use_cache():
+            response = await self.store.cache_get(key, self.cache_hours)
         if response is None:
             response = _shrink(await self._search_with_retry(query, params))
+            count_search_credits(ADVANCED_CREDITS if self.depth == "advanced" else BASIC_CREDITS)
             await self.store.cache_put(key, response, prune_hours=self.cache_hours)
         results = (response or {}).get("results") or []
         return [raw for r in results if isinstance(r, dict) and (raw := _to_raw(r))]
@@ -412,6 +422,7 @@ class Search:
         content = clean_markdown(content)  # menus first would otherwise eat the input budget
         if response.get("failed_results") or not content.strip():
             raise IngestError(EXTRACT_FAILED)
+        count_search_credits(EXTRACT_CREDITS)
         return content[: self.max_input_chars * 2]
 
 

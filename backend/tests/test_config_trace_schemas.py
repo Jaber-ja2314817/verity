@@ -1,10 +1,12 @@
+import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from app.config import Settings, startup_problems
 from app.schemas import CheckRequest, validate_check_request
-from app.trace import Trace
+from app.trace import Trace, count_search_credits, use_trace
 
 
 def settings(**kw) -> Settings:
@@ -14,12 +16,90 @@ def settings(**kw) -> Settings:
     return Settings(_env_file=None, **(base | kw))
 
 
-def test_defaults_match_env_example():
+ENV_EXAMPLE = Path(__file__).resolve().parents[2] / ".env.example"
+
+
+@pytest.fixture
+def clean_env(monkeypatch):
+    for name in Settings.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
+
+
+def test_env_example_lists_every_setting_with_its_default(clean_env):
+    lines = ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
+    names = [x.split("=")[0] for x in lines if x and not x.startswith("#")]
+    assert len(names) == len(set(names))
+    assert {n.lower() for n in names} == set(Settings.model_fields)
+
+    example, defaults = Settings(_env_file=ENV_EXAMPLE), Settings(_env_file=None)
+    differs = {n for n in Settings.model_fields if getattr(example, n) != getattr(defaults, n)}
+    assert differs == {"model_fast", "model_judge"}  # model ids come only from the environment
+
+
+def test_an_empty_value_means_the_default(clean_env, monkeypatch):
+    monkeypatch.setenv("PADDLE_PRICE_IDS", "")
+    monkeypatch.setenv("ACCOUNTS_ENABLED", "")
+    monkeypatch.setenv("MAX_CLAIMS", "")
     s = Settings(_env_file=None)
-    assert s.max_claims == 3 and s.tavily_search_depth == "basic"
-    assert s.structured_mode_fast == "tool_forced"
-    assert s.nebius_base_url == "https://api.tokenfactory.nebius.com/v1/"
-    assert s.trusted_proxy_hops == 1
+    assert s.paddle_price_ids == {} and s.accounts_enabled is None and s.max_claims == 3
+
+
+def test_accounts_are_on_only_where_they_can_be_kept(monkeypatch):
+    monkeypatch.delenv("VERCEL", raising=False)
+    assert settings().accounts_on
+    monkeypatch.setenv("VERCEL", "1")  # its disk is lost between requests
+    assert not settings().accounts_on
+    assert settings(database_url="postgresql://x").accounts_on
+    assert settings(accounts_enabled=True).accounts_on
+    assert not settings(database_url="postgresql://x", accounts_enabled=False).accounts_on
+
+
+BILLING = dict(
+    paddle_api_key="k", paddle_webhook_secret="w", paddle_client_token="c",
+    paddle_price_ids={"plus": "pri_1", "pro": "pri_2"}, accounts_enabled=True,
+    public_url="https://verity.example", share_cache_between_customers=False,
+)  # fmt: skip
+
+
+def test_complete_billing_settings_have_no_problems():
+    assert startup_problems(settings(**BILLING)) == []
+
+
+@pytest.mark.parametrize(
+    "kw, expected",
+    [
+        ({"paddle_webhook_secret": ""}, "PADDLE_WEBHOOK_SECRET"),
+        ({"paddle_client_token": " "}, "PADDLE_CLIENT_TOKEN"),
+        ({"paddle_price_ids": {"plus": "pri_1"}}, "no price for: pro"),
+        ({"accounts_enabled": False}, "ACCOUNTS_ENABLED"),
+        ({"public_url": ""}, "PUBLIC_URL"),
+        ({"share_cache_between_customers": None}, "SHARE_CACHE_BETWEEN_CUSTOMERS"),
+        ({"news_provider": "gnews", "news_api_key": "n"}, "NEWS_COMMERCIAL_LICENSE"),
+        ({"news_provider": "newsdata", "news_api_key": "n"}, "NEWS_COMMERCIAL_LICENSE"),
+    ],
+)
+def test_billing_needs_everything_it_depends_on(kw, expected):
+    [problem] = startup_problems(settings(**(BILLING | kw)))
+    assert expected in problem
+
+
+def test_billing_accepts_licensed_or_unrestricted_news():
+    licensed = {"news_provider": "gnews", "news_api_key": "n", "news_commercial_license": True}
+    assert startup_problems(settings(**(BILLING | licensed))) == []
+    for provider in ("tavily", "gdelt"):
+        assert startup_problems(settings(**(BILLING | {"news_provider": provider}))) == []
+
+
+def test_news_providers_that_need_a_key_say_so():
+    [problem] = startup_problems(settings(news_provider="gnews"))
+    assert "NEWS_API_KEY" in problem
+    assert startup_problems(settings(news_provider="tavily")) == []
+
+
+def test_email_needs_a_sender_and_the_public_address():
+    problems = startup_problems(settings(smtp_host="mail.example"))
+    assert any("EMAIL_FROM" in p for p in problems)
+    assert any("PUBLIC_URL" in p for p in problems)
 
 
 def test_valid_settings_have_no_problems():
@@ -70,8 +150,25 @@ def test_trace_totals_and_unknown_price():
         "model_calls": 3,
         "input_tokens": 2_000_000,
         "output_tokens": 2_000_000,
+        "search_credits": 0,
+        "model_cost_usd": 0.3,
+        "search_cost_usd": 0,
         "cost_usd": 0.3,
     }
+
+
+async def test_search_credits_count_towards_the_check_that_spent_them():
+    a, b = Trace(credit_price=0.008), Trace(credit_price=0.008)
+
+    async def check(trace: Trace, searches: int) -> None:
+        use_trace(trace)
+        # the check's own tasks inherit its trace
+        await asyncio.gather(*(asyncio.to_thread(count_search_credits, 1) for _ in range(searches)))
+
+    await asyncio.gather(check(a, 3), check(b, 1))
+    count_search_credits(1)  # outside any check: ignored
+    assert (a.search_credits, b.search_credits) == (3, 1)
+    assert a.totals()["search_cost_usd"] == a.totals()["cost_usd"] == pytest.approx(0.024)
 
 
 def test_trace_on_record_callback():

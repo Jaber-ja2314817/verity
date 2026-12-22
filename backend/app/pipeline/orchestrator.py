@@ -12,6 +12,7 @@ from ..news import NewsUnavailable
 from ..schemas import (
     CheckRecord,
     CheckRequest,
+    ClaimExtraction,
     ClaimResult,
     ExtractedClaim,
     JuryResult,
@@ -22,7 +23,8 @@ from ..schemas import (
 )
 from ..search import IngestError, SearchUnavailable
 from ..store import Store
-from ..trace import Trace
+from ..trace import Trace, use_trace
+from . import reuse
 from .claims import extract_claims, select_claims
 from .evidence import (
     assess_evidence,
@@ -77,11 +79,20 @@ async def run_check(check_id: str, req: CheckRequest, deps: Deps) -> None:
     async with deps.semaphore:
         started = time.perf_counter()
         record.status = "running"
-        await deps.store.save_check(record)
+        if not await deps.store.save_check(record):
+            # Another instance gave up on it while it waited here; its claims were given back.
+            stored = await deps.store.get_check(check_id)
+            message = (stored and stored.error) or GENERIC_MESSAGE
+            log.warning("check_id=%s was already finished; not running it", check_id)
+            deps.events.emit(check_id, "error", message=message)
+            return
         trace = Trace(
             prices=deps.settings.prices,
             on_record=lambda e: deps.events.emit(check_id, "model_call", **e.model_dump()),
+            credit_price=deps.settings.price_tavily_credit,
         )
+        trace.fresh = req.fresh
+        use_trace(trace)
         error: str | None = None
         try:
             await asyncio.wait_for(
@@ -122,8 +133,11 @@ async def _run(record: CheckRecord, req: CheckRequest, deps: Deps, trace: Trace)
     text, title = await ingest(req, deps)
     emit("ingest_done", chars=len(text), **({"title": title} if title else {}))
 
-    extraction = await extract_claims(text, deps, trace)
-    kept, skipped = select_claims(extraction, deps.settings.max_claims)
+    if not deps.settings.share_cache:
+        trace.cache_scope = await deps.store.check_owner(check_id) or ""
+    extraction = await _find_claims(text, req, deps, trace)
+    limit = record.claim_limit or deps.settings.max_claims
+    kept, skipped = select_claims(extraction, limit)
     record.language = extraction.language
     record.skipped_claims = skipped
     emit(
@@ -137,7 +151,7 @@ async def _run(record: CheckRecord, req: CheckRequest, deps: Deps, trace: Trace)
         return
 
     async def one(claim: ExtractedClaim) -> None:
-        result = await _check_claim(claim, extraction.language, req.mode, deps, trace, emit)
+        result = await _check_or_reuse(claim, extraction.language, req, deps, trace, emit)
         record.claims.append(result)
         await deps.store.save_check(record)
 
@@ -154,12 +168,51 @@ async def _run(record: CheckRecord, req: CheckRequest, deps: Deps, trace: Trace)
             queries=[],
             evidence=[],
             result=_settled("UNVERIFIED", 0, CLAIM_FAILED),
+            failed=True,
         )
         record.claims.append(result)
-        emit("claim_done", claim_id=claim.id, final=result.result.final.model_dump(),
-             agreed=True, debated=False, rechecked=False)  # fmt: skip
+        _emit_done(result, emit)
     if failures:
         await deps.store.save_check(record)
+
+
+async def _find_claims(text: str, req: CheckRequest, deps: Deps, trace: Trace) -> ClaimExtraction:
+    key = reuse.extraction_key(text, deps)
+    if not req.fresh and (found := await reuse.get_extraction(key, deps)):
+        return found
+    extraction = await extract_claims(text, deps, trace)
+    await reuse.put_extraction(key, extraction, deps)
+    return extraction
+
+
+async def _check_or_reuse(
+    claim: ExtractedClaim,
+    language: str,
+    req: CheckRequest,
+    deps: Deps,
+    trace: Trace,
+    emit: Callable[..., None],
+) -> ClaimResult:
+    """An earlier result for the same claim if there is one, else a new check of it."""
+    key = reuse.claim_key(claim, language, req.mode, deps)
+    if not req.fresh and (found := await reuse.get_claim(key, claim, deps)):
+        _emit_done(found, emit)
+        return found
+    result, recent = await _check_claim(claim, language, req.mode, deps, trace, emit)
+    await reuse.put_claim(key, result, recent=recent, deps=deps)
+    return result
+
+
+def _emit_done(c: ClaimResult, emit: Callable[..., None]) -> None:
+    emit(
+        "claim_done",
+        claim_id=c.id,
+        final=c.result.final.model_dump(),
+        agreed=c.result.agreed,
+        debated=c.result.debated,
+        rechecked=c.result.rechecked,
+        cached_at=c.cached_at,
+    )
 
 
 def wants_news(mode: SearchMode, time_sensitive: bool, deps: Deps) -> bool:
@@ -209,14 +262,13 @@ async def _check_claim(
     deps: Deps,
     trace: Trace,
     emit: Callable[..., None],
-) -> ClaimResult:
-    """Steps 3-8 for one claim, in order."""
+) -> tuple[ClaimResult, bool]:
+    """Steps 3-8 for one claim, in order. Also returns whether it is about a recent event."""
     queries, time_sensitive = await plan_searches(claim, deps, trace)
+    news = wants_news(mode, time_sensitive, deps)
     emit("queries_planned", claim_id=claim.id, queries=[q.query for q in queries])
 
-    sources, route = await gather_sources(
-        claim, [q.query for q in queries], wants_news(mode, time_sensitive, deps), deps
-    )
+    sources, route = await gather_sources(claim, [q.query for q in queries], news, deps)
     emit(
         "sources_found",
         claim_id=claim.id,
@@ -245,15 +297,7 @@ async def _check_claim(
                 claim.id, claim.text, sources, evidence, language, deps, trace, emit
             )
 
-    emit(
-        "claim_done",
-        claim_id=claim.id,
-        final=result.final.model_dump(),
-        agreed=result.agreed,
-        debated=result.debated,
-        rechecked=result.rechecked,
-    )
-    return ClaimResult(
+    checked = ClaimResult(
         id=claim.id,
         text=claim.text,
         queries=queries,
@@ -261,3 +305,5 @@ async def _check_claim(
         result=result,
         search=route,
     )
+    _emit_done(checked, emit)
+    return checked, news or time_sensitive

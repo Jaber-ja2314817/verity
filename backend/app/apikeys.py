@@ -22,7 +22,9 @@ class ApiKey(BaseModel):
     created_at: str
     revoked_at: str | None = None
     rate_per_minute: int
-    daily_quota: int
+    daily_quota: int  # checks per UTC day
+    monthly_claims: int | None = None  # claims per calendar month; None = counted, not limited
+    user_id: str | None = None  # the account that owns it: that account's plan sets the limits
 
 
 def hash_key(key: str) -> str:

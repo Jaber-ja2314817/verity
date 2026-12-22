@@ -1,64 +1,45 @@
-import asyncio
+"""Everything Verity stores: checks, caches, usage counters, rate limits and API keys.
+
+`Store(data_dir)` uses a local SQLite file; `PgStore(database_url)` uses Postgres. Both run the
+same queries (see db.py). Accounts and billing have their own queries in accounts.py and
+billing.py, on the same `store.db`.
+"""
+
 import json
+import math
 import secrets
-import sqlite3
-import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .apikeys import ApiKey
+from .db import Db, PgDb, SqliteDb, Tx
 from .schemas import CheckRecord
+from .tables import SCHEMA
+from .usage import (
+    Quota,
+    Refused,
+    cached_scope,
+    claims_scope,
+    cost_scope,
+    day_of,
+    month_of,
+    seconds_until_next_month,
+    seconds_until_utc_midnight,
+)
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS checks (
-  id TEXT PRIMARY KEY,
-  created_at TEXT NOT NULL,
-  status TEXT NOT NULL,
-  record_json TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS search_cache (
-  key TEXT PRIMARY KEY,
-  created_at TEXT NOT NULL,
-  response_json TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS daily_usage (
-  day TEXT PRIMARY KEY,
-  checks INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS api_keys (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  key_hash TEXT NOT NULL UNIQUE,
-  prefix TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  revoked_at TEXT,
-  rate_per_minute INTEGER NOT NULL,
-  daily_quota INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS key_usage (
-  key_id TEXT NOT NULL,
-  day TEXT NOT NULL,
-  checks INTEGER NOT NULL,
-  PRIMARY KEY (key_id, day)
-);
-"""
-KEY_COLUMNS = "id, name, prefix, created_at, revoked_at, rate_per_minute, daily_quota"
+FINISHED = ("done", "error")
+OPEN = "status IN ('queued', 'running')"
+KEY_COLUMNS = (
+    "id, name, prefix, created_at, revoked_at, rate_per_minute, daily_quota, "
+    "monthly_claims, user_id"
+)
+SWEEP_EVERY = 200  # admissions between clean-ups of expired rate windows
 
 
-def key_from_row(row) -> ApiKey:
-    return ApiKey(
-        id=row[0], name=row[1], prefix=row[2], created_at=row[3], revoked_at=row[4],
-        rate_per_minute=row[5], daily_quota=row[6],
-    )  # fmt: skip
-
-
-def make_store(data_dir: str | Path, database_url: str = ""):
+def make_store(data_dir: str | Path, database_url: str = "") -> "Store":
     """Postgres (Neon) when DATABASE_URL is set, else the local SQLite file."""
-    if database_url:
-        from .store_pg import PgStore  # imported here: psycopg is only needed for Postgres
-
-        return PgStore(database_url)
-    return Store(data_dir)
+    return PgStore(database_url) if database_url else Store(data_dir)
 
 
 def new_id() -> str:
@@ -69,274 +50,318 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-class Store:
-    """SQLite storage for checks, the search cache and daily usage. All methods are async."""
+def key_from_row(row) -> ApiKey:
+    return ApiKey(
+        id=row[0], name=row[1], prefix=row[2], created_at=row[3], revoked_at=row[4],
+        rate_per_minute=row[5], daily_quota=row[6], monthly_claims=row[7], user_id=row[8],
+    )  # fmt: skip
 
-    def __init__(self, data_dir: str | Path):
-        Path(data_dir).mkdir(parents=True, exist_ok=True)
-        self.path = Path(data_dir) / "verity.db"
-        self._conn = sqlite3.connect(self.path, check_same_thread=False)
-        # The asyncio lock keeps calls in arrival order. The thread lock guarantees one statement
-        # at a time on the connection even when an awaiting task is cancelled (the asyncio lock
-        # is then released while the worker thread is still running).
-        self._lock = asyncio.Lock()
-        self._thread_lock = threading.Lock()
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.executescript(SCHEMA)
-        self._conn.commit()
+
+def countable_claims(record: CheckRecord) -> int:
+    """Claims that use up an allowance: those a finished check actually answered."""
+    if record.status != "done":
+        return 0
+    return sum(1 for c in record.claims if not c.failed)
+
+
+class Store:
+    def __init__(self, data_dir: str | Path | None = None, *, db: Db | None = None):
+        if db is None:
+            if data_dir is None:
+                raise ValueError("Store needs a data directory or a database")
+            Path(data_dir).mkdir(parents=True, exist_ok=True)
+            db = SqliteDb(Path(data_dir) / "verity.db", SCHEMA)
+        self.db: Db = db
+        self.now: Callable[[], datetime] = utc_now  # tests replace it to move the clock
+        self._admissions = 0
 
     async def init(self) -> None:
-        """Nothing to do: the schema is created in the constructor. (PgStore opens a pool.)"""
+        await self.db.open()
 
     async def aclose(self) -> None:
-        self.close()
+        await self.db.aclose()
 
-    def _locked(self, fn):
-        with self._thread_lock:
-            return fn()
-
-    async def _run(self, fn):
-        async with self._lock:
-            return await asyncio.to_thread(self._locked, fn)
+    def close(self) -> None:
+        """For SQLite in synchronous code; a Postgres store needs aclose()."""
+        if isinstance(self.db, SqliteDb):
+            self.db.close()
 
     # ---- checks ----
-    async def save_check(self, record: CheckRecord) -> None:
-        # Serialize now, on the event loop: pipeline tasks keep changing the record while the
-        # write waits for its turn, and must not change it while another thread dumps it.
-        row = (record.id, record.created_at, record.status, record.model_dump_json())
+    async def admit(self, record: CheckRecord, quota: Quota, want: int) -> None:
+        """Count a new check against every limit in `quota` and save its record, all in one
+        transaction. Raises Refused, with nothing counted, when a limit is reached. Reserves up
+        to `want` claims, fewer when the month's allowance has fewer left, and notes the number
+        on the record as `claim_limit`."""
+        now = self.now()
+        async with self.db.tx() as tx:
+            for rule in quota.rates:
+                wait = await self._hit(tx, rule.bucket, rule.limit, rule.window_s, now)
+                if wait is not None:
+                    message = rule.message.format(seconds=wait, limit=rule.limit)
+                    raise Refused(message, wait)
+            for cap in quota.caps:
+                if not await self._try_add(tx, cap.scope, day_of(now), 1, cap.cap):
+                    raise Refused(cap.message, seconds_until_utc_midnight(now), cap.status)
+            month, scope = month_of(now), claims_scope(quota.owner)
+            reserved = 0
+            for n in range(want, 0, -1):
+                if await self._try_add(tx, scope, month, n, quota.monthly_claims):
+                    reserved = n
+                    break
+            if not reserved:
+                message = quota.claims_message.format(cap=quota.monthly_claims)
+                raise Refused(message, seconds_until_next_month(now))
+            record.claim_limit = reserved
+            await tx.run(
+                "INSERT INTO checks (id, created_at, status, record_json, owner, month, "
+                "claims_reserved, claims_counted) VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+                (record.id, record.created_at, record.status, record.model_dump_json(),
+                 quota.owner, month, reserved),
+            )  # fmt: skip
+        self._admissions += 1
+        if self._admissions % SWEEP_EVERY == 0:
+            await self.sweep()
 
-        def fn():
-            self._conn.execute(
-                "INSERT INTO checks (id, created_at, status, record_json) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT(id) DO UPDATE SET status=excluded.status, "
-                "record_json=excluded.record_json",
-                row,
+    async def save_check(self, record: CheckRecord) -> bool:
+        """Save a check's progress or result. A finished check never changes again: False means
+        it had already finished (for example, failed as interrupted) and nothing was saved.
+        Finishing also settles its claims: what it reserved and did not use is given back."""
+        if record.status in FINISHED:
+            record.claims_counted = countable_claims(record)
+            # Serialised before any await: pipeline tasks may keep changing the record.
+            raw = record.model_dump_json()
+            async with self.db.tx() as tx:
+                return await self._finish(tx, record, raw)
+        changed = await self.db.run(
+            "INSERT INTO checks (id, created_at, status, record_json) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (id) DO UPDATE SET status = excluded.status, "
+            f"record_json = excluded.record_json WHERE checks.{OPEN}",
+            (record.id, record.created_at, record.status, record.model_dump_json()),
+        )
+        return changed == 1
+
+    async def _finish(self, tx: Tx, record: CheckRecord, raw: str) -> bool:
+        counted = record.claims_counted or 0
+        row = await tx.one(
+            "UPDATE checks SET status = ?, record_json = ?, claims_counted = ? "
+            f"WHERE id = ? AND {OPEN} RETURNING owner, month, claims_reserved",
+            (record.status, raw, counted, record.id),
+        )
+        if row is None:  # already finished, or never admitted (tests and tools)
+            inserted = await tx.run(
+                "INSERT INTO checks (id, created_at, status, record_json, claims_counted) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+                (record.id, record.created_at, record.status, raw, counted),
             )
-            self._conn.commit()
-
-        await self._run(fn)
-
-    async def fail_unfinished(self, message: str, older_than_s: float = 0) -> list[str]:
-        """Mark every queued/running check (created at least older_than_s ago) as failed: they
-        died with the previous process."""
-        cutoff = (utc_now() - timedelta(seconds=older_than_s)).isoformat()
-
-        def fn():
-            rows = self._conn.execute(
-                "SELECT record_json FROM checks WHERE status IN ('queued', 'running') "
-                "AND created_at <= ?",
-                (cutoff,),
-            ).fetchall()
-            ids = []
-            for (raw,) in rows:
-                record = CheckRecord.model_validate_json(raw)
-                record.status = "error"
-                record.error = message
-                self._conn.execute(
-                    "UPDATE checks SET status = ?, record_json = ? WHERE id = ?",
-                    (record.status, record.model_dump_json(), record.id),
-                )
-                ids.append(record.id)
-            self._conn.commit()
-            return ids
-
-        return await self._run(fn)
-
-    async def fail_checks(self, ids: list[str], message: str) -> list[str]:
-        """Mark these checks failed if they are still queued or running."""
-
-        def fn():
-            done = []
-            for check_id in ids:
-                row = self._conn.execute(
-                    "SELECT record_json FROM checks WHERE id = ? "
-                    "AND status IN ('queued', 'running')",
-                    (check_id,),
-                ).fetchone()
-                if row is None:
-                    continue
-                record = CheckRecord.model_validate_json(row[0])
-                record.status = "error"
-                record.error = message
-                self._conn.execute(
-                    "UPDATE checks SET status = ?, record_json = ? WHERE id = ?",
-                    (record.status, record.model_dump_json(), record.id),
-                )
-                done.append(record.id)
-            self._conn.commit()
-            return done
-
-        return await self._run(fn)
+            return inserted == 1
+        owner, month, reserved = row
+        if owner is None:
+            return True
+        if reserved > counted:
+            await self._subtract(tx, claims_scope(owner), month, reserved - counted)
+        cost = record.totals.get("cost_usd")
+        if isinstance(cost, int | float) and cost > 0:
+            await self._try_add(tx, cost_scope(owner), month, round(cost * 1_000_000), None)
+        cached = sum(1 for c in record.claims if c.cached_at) if counted else 0
+        if cached:
+            await self._try_add(tx, cached_scope(owner), month, cached, None)
+        return True
 
     async def get_check(self, check_id: str) -> CheckRecord | None:
-        def fn():
-            return self._conn.execute(
-                "SELECT record_json FROM checks WHERE id = ?", (check_id,)
-            ).fetchone()
-
-        row = await self._run(fn)
+        row = await self.db.one("SELECT record_json FROM checks WHERE id = ?", (check_id,))
         return CheckRecord.model_validate_json(row[0]) if row else None
+
+    async def check_owner(self, check_id: str) -> str | None:
+        row = await self.db.one("SELECT owner FROM checks WHERE id = ?", (check_id,))
+        return row[0] if row else None
+
+    async def list_checks(self, owner: str, limit: int = 50) -> list[CheckRecord]:
+        """The owner's latest checks, newest first."""
+        rows = await self.db.all(
+            "SELECT record_json FROM checks WHERE owner = ? ORDER BY created_at DESC LIMIT ?",
+            (owner, limit),
+        )
+        return [CheckRecord.model_validate_json(r[0]) for r in rows]
+
+    async def fail_unfinished(self, message: str, older_than_s: float = 0) -> list[str]:
+        """Fail every queued or running check created at least older_than_s ago: it died with
+        its server. Where several instances share the database, the caller passes a minimum age,
+        because a younger check may still be running on another instance."""
+        cutoff = (self.now() - timedelta(seconds=older_than_s)).isoformat()
+        rows = await self.db.all(
+            f"SELECT id FROM checks WHERE {OPEN} AND created_at <= ?", (cutoff,)
+        )
+        return await self.fail_checks([r[0] for r in rows], message)
+
+    async def fail_checks(self, ids: list[str], message: str) -> list[str]:
+        """Fail these checks if they are still queued or running. Returns those that were."""
+        failed = []
+        for check_id in ids:
+            record = await self.get_check(check_id)
+            if record is None or record.status in FINISHED:
+                continue
+            record.status = "error"
+            record.error = message
+            if await self.save_check(record):
+                failed.append(check_id)
+        return failed
 
     # ---- search cache ----
     async def cache_get(self, key: str, max_age_hours: float) -> object | None:
-        cutoff = (utc_now() - timedelta(hours=max_age_hours)).isoformat()
-
-        def fn():
-            return self._conn.execute(
-                "SELECT response_json FROM search_cache WHERE key = ? AND created_at >= ?",
-                (key, cutoff),
-            ).fetchone()
-
-        row = await self._run(fn)
+        cutoff = (self.now() - timedelta(hours=max_age_hours)).isoformat()
+        row = await self.db.one(
+            "SELECT response_json FROM search_cache WHERE key = ? AND created_at >= ?",
+            (key, cutoff),
+        )
         return json.loads(row[0]) if row else None
 
     async def cache_put(self, key: str, response: object, prune_hours: float | None = None) -> None:
         """Store a response. With prune_hours, also delete entries older than that, so the
         cache (up to ~250 KB of page text per query) does not grow without bound."""
-        now = utc_now()
+        now = self.now()
+        if prune_hours is not None:
+            cutoff = (now - timedelta(hours=prune_hours)).isoformat()
+            await self.db.run("DELETE FROM search_cache WHERE created_at < ?", (cutoff,))
+        await self.db.run(
+            "INSERT INTO search_cache (key, created_at, response_json) VALUES (?, ?, ?) "
+            "ON CONFLICT (key) DO UPDATE SET created_at = excluded.created_at, "
+            "response_json = excluded.response_json",
+            (key, now.isoformat(), json.dumps(response)),
+        )
 
-        def fn():
-            if prune_hours is not None:
-                cutoff = (now - timedelta(hours=prune_hours)).isoformat()
-                self._conn.execute("DELETE FROM search_cache WHERE created_at < ?", (cutoff,))
-            self._conn.execute(
-                "INSERT OR REPLACE INTO search_cache (key, created_at, response_json) "
-                "VALUES (?, ?, ?)",
-                (key, now.isoformat(), json.dumps(response)),
-            )
-            self._conn.commit()
+    # ---- result cache (finished claims and claim extractions; each entry has its own expiry) ----
+    async def result_get(self, key: str) -> str | None:
+        row = await self.db.one(
+            "SELECT value_json FROM result_cache WHERE key = ? AND expires_at > ?",
+            (key, self.now().isoformat()),
+        )
+        return row[0] if row else None
 
-        await self._run(fn)
+    async def result_put(self, key: str, value_json: str, ttl_hours: float) -> None:
+        now = self.now()
+        await self.db.run("DELETE FROM result_cache WHERE expires_at <= ?", (now.isoformat(),))
+        await self.db.run(
+            "INSERT INTO result_cache (key, created_at, expires_at, value_json) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET "
+            "created_at = excluded.created_at, expires_at = excluded.expires_at, "
+            "value_json = excluded.value_json",
+            (key, now.isoformat(), (now + timedelta(hours=ttl_hours)).isoformat(), value_json),
+        )
 
-    # ---- daily usage (UTC day) ----
-    async def daily_count(self, day: str | None = None) -> int:
-        day = day or utc_now().date().isoformat()
-
-        def fn():
-            return self._conn.execute(
-                "SELECT checks FROM daily_usage WHERE day = ?", (day,)
-            ).fetchone()
-
-        row = await self._run(fn)
+    # ---- usage counters ----
+    async def usage(self, scope: str, period: str) -> int:
+        row = await self.db.one(
+            "SELECT amount FROM usage_counters WHERE scope = ? AND period = ?", (scope, period)
+        )
         return row[0] if row else 0
 
-    async def increment_daily(self, day: str | None = None) -> int:
-        day = day or utc_now().date().isoformat()
+    async def usage_by_scope(self, period: str) -> dict[str, int]:
+        """Every counter of one day (YYYY-MM-DD) or month (YYYY-MM)."""
+        rows = await self.db.all(
+            "SELECT scope, amount FROM usage_counters WHERE period = ?", (period,)
+        )
+        return {scope: amount for scope, amount in rows}
 
-        def fn():
-            self._conn.execute(
-                "INSERT INTO daily_usage (day, checks) VALUES (?, 1) "
-                "ON CONFLICT(day) DO UPDATE SET checks = checks + 1",
-                (day,),
-            )
-            self._conn.commit()
-            return self._conn.execute(
-                "SELECT checks FROM daily_usage WHERE day = ?", (day,)
-            ).fetchone()[0]
+    async def _try_add(self, tx: Tx, scope: str, period: str, n: int, cap: int | None) -> bool:
+        """Add n unless that would pass the cap. One statement, so concurrent calls are exact."""
+        if cap is not None and n > cap:
+            return False
+        sql = (
+            "INSERT INTO usage_counters (scope, period, amount) VALUES (?, ?, ?) "
+            "ON CONFLICT (scope, period) DO UPDATE SET "
+            "amount = usage_counters.amount + excluded.amount"
+        )
+        if cap is None:
+            return await tx.run(sql, (scope, period, n)) == 1
+        sql += " WHERE usage_counters.amount + excluded.amount <= ?"
+        return await tx.run(sql, (scope, period, n, cap)) == 1
 
-        return await self._run(fn)
+    async def _subtract(self, tx: Tx, scope: str, period: str, n: int) -> None:
+        await tx.run(
+            "UPDATE usage_counters SET amount = CASE WHEN amount > ? THEN amount - ? ELSE 0 END "
+            "WHERE scope = ? AND period = ?",
+            (n, n, scope, period),
+        )
 
-    async def try_increment_daily(self, cap: int, day: str | None = None) -> bool:
-        """Count one more check for the day unless the day already has `cap`. Atomic."""
-        day = day or utc_now().date().isoformat()
+    # ---- rate limits (exact sliding windows) ----
+    async def hit(self, bucket: str, limit: int, window_s: float) -> int | None:
+        """Count one attempt. None: allowed. Otherwise the seconds to wait; not counted."""
+        async with self.db.tx() as tx:
+            return await self._hit(tx, bucket, limit, window_s, self.now())
 
-        def fn():
-            if cap <= 0:
-                return False
-            cur = self._conn.execute(
-                "INSERT INTO daily_usage (day, checks) VALUES (?, 1) "
-                "ON CONFLICT(day) DO UPDATE SET checks = checks + 1 WHERE checks < ?",
-                (day, cap),
-            )
-            self._conn.commit()
-            return cur.rowcount == 1
+    async def clear_hits(self, bucket: str) -> None:
+        """Forget a bucket's attempts, e.g. after a successful sign-in."""
+        await self.db.run("DELETE FROM rate_windows WHERE bucket = ?", (bucket,))
 
-        return await self._run(fn)
+    async def _hit(
+        self, tx: Tx, bucket: str, limit: int, window_s: float, now: datetime
+    ) -> int | None:
+        t = now.timestamp()
+        # The no-op update locks the row until the transaction ends, so two instances cannot
+        # both read the same hits and both add the last allowed one.
+        row = await tx.one(
+            "INSERT INTO rate_windows (bucket, expires_at, hits_json) VALUES (?, ?, '[]') "
+            "ON CONFLICT (bucket) DO UPDATE SET expires_at = rate_windows.expires_at "
+            "RETURNING hits_json",
+            (bucket, t + window_s),
+        )
+        hits = [h for h in json.loads(row[0]) if h > t - window_s] if row else []
+        if len(hits) >= limit:
+            if limit < 1:
+                return max(1, math.ceil(window_s))
+            return max(1, math.ceil(hits[-limit] + window_s - t))
+        hits.append(t)
+        await tx.run(
+            "UPDATE rate_windows SET hits_json = ?, expires_at = ? WHERE bucket = ?",
+            (json.dumps(hits), t + window_s, bucket),
+        )
+        return None
+
+    async def sweep(self) -> None:
+        """Delete expired rate windows, so the table stays small."""
+        await self.db.run(
+            "DELETE FROM rate_windows WHERE expires_at < ?", (self.now().timestamp(),)
+        )
 
     # ---- API keys ----
     async def create_api_key(self, key: ApiKey, key_hash: str) -> None:
-        def fn():
-            self._conn.execute(
-                f"INSERT INTO api_keys ({KEY_COLUMNS}, key_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (key.id, key.name, key.prefix, key.created_at, key.revoked_at,
-                 key.rate_per_minute, key.daily_quota, key_hash),
-            )  # fmt: skip
-            self._conn.commit()
-
-        await self._run(fn)
+        await self.db.run(
+            f"INSERT INTO api_keys ({KEY_COLUMNS}, key_hash) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (key.id, key.name, key.prefix, key.created_at, key.revoked_at, key.rate_per_minute,
+             key.daily_quota, key.monthly_claims, key.user_id, key_hash),
+        )  # fmt: skip
 
     async def get_api_key_by_hash(self, key_hash: str) -> ApiKey | None:
-        def fn():
-            return self._conn.execute(
-                f"SELECT {KEY_COLUMNS} FROM api_keys WHERE key_hash = ?", (key_hash,)
-            ).fetchone()
-
-        row = await self._run(fn)
+        row = await self.db.one(
+            f"SELECT {KEY_COLUMNS} FROM api_keys WHERE key_hash = ?", (key_hash,)
+        )
         return key_from_row(row) if row else None
 
-    async def list_api_keys(self) -> list[ApiKey]:
-        def fn():
-            return self._conn.execute(
-                f"SELECT {KEY_COLUMNS} FROM api_keys ORDER BY created_at"
-            ).fetchall()
-
-        return [key_from_row(r) for r in await self._run(fn)]
-
-    async def revoke_api_key(self, key_id: str) -> bool:
-        """True if the key existed and was active."""
-        now = utc_now().isoformat()
-
-        def fn():
-            cur = self._conn.execute(
-                "UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
-                (now, key_id),
+    async def list_api_keys(self, user_id: str | None = None) -> list[ApiKey]:
+        """All keys, or only those of one account."""
+        if user_id is None:
+            rows = await self.db.all(f"SELECT {KEY_COLUMNS} FROM api_keys ORDER BY created_at")
+        else:
+            rows = await self.db.all(
+                f"SELECT {KEY_COLUMNS} FROM api_keys WHERE user_id = ? ORDER BY created_at",
+                (user_id,),
             )
-            self._conn.commit()
-            return cur.rowcount == 1
+        return [key_from_row(r) for r in rows]
 
-        return await self._run(fn)
+    async def revoke_api_key(self, key_id: str, user_id: str | None = None) -> bool:
+        """True if the key existed and was active (and, given user_id, is that account's)."""
+        sql = "UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL"
+        params: tuple = (self.now().isoformat(), key_id)
+        if user_id is not None:
+            sql += " AND user_id = ?"
+            params += (user_id,)
+        return await self.db.run(sql, params) == 1
 
-    async def key_daily_count(self, key_id: str, day: str | None = None) -> int:
-        day = day or utc_now().date().isoformat()
 
-        def fn():
-            return self._conn.execute(
-                "SELECT checks FROM key_usage WHERE key_id = ? AND day = ?", (key_id, day)
-            ).fetchone()
+class PgStore(Store):
+    """The same store on Postgres (Neon), so checks, share links, API keys and limits survive
+    restarts and are shared by every server instance."""
 
-        row = await self._run(fn)
-        return row[0] if row else 0
-
-    async def try_increment_key_daily(self, key_id: str, cap: int, day: str | None = None) -> bool:
-        """Count one more check for this key today unless it already has `cap`. Atomic."""
-        day = day or utc_now().date().isoformat()
-
-        def fn():
-            if cap <= 0:
-                return False
-            cur = self._conn.execute(
-                "INSERT INTO key_usage (key_id, day, checks) VALUES (?, ?, 1) "
-                "ON CONFLICT(key_id, day) DO UPDATE SET checks = checks + 1 WHERE checks < ?",
-                (key_id, day, cap),
-            )
-            self._conn.commit()
-            return cur.rowcount == 1
-
-        return await self._run(fn)
-
-    async def refund_key_daily(self, key_id: str, day: str | None = None) -> None:
-        """Undo one try_increment_key_daily (the check was refused after being counted)."""
-        day = day or utc_now().date().isoformat()
-
-        def fn():
-            self._conn.execute(
-                "UPDATE key_usage SET checks = checks - 1 "
-                "WHERE key_id = ? AND day = ? AND checks > 0",
-                (key_id, day),
-            )
-            self._conn.commit()
-
-        await self._run(fn)
-
-    def close(self) -> None:
-        self._conn.close()
+    def __init__(self, database_url: str, *, max_connections: int = 5):
+        super().__init__(db=PgDb(database_url, SCHEMA, max_connections=max_connections))
