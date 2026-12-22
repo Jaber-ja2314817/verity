@@ -15,7 +15,7 @@ from tavily.errors import TimeoutError as TavilyTimeoutError
 from .jsonutil import whole_text
 from .reliability import domain_reliability
 from .schemas import Reliability, Source
-from .sentences import sentence_ends
+from .sentences import doubted_lists, sentence_ends
 from .store import Store
 from .trace import cache_scope, count_search_credits, may_use_cache
 from .usage import day_of
@@ -173,12 +173,19 @@ def url_date(url: str, today: date | None = None) -> str | None:
 _IMAGE = re.compile(r"!\[[^\[\]]*\]\([^)\[]*\)")
 _LINK = re.compile(r"\[([^\[\]]*)\]\([^)\[]*\)")
 _NAV_LEFTOVER = re.compile(r"[\s*\-+|•·>#,]*")
+# Footnote marks: [[1]](https://...#cite_note-1), and [1] right after a word or a full stop. Not
+# the brackets in "paid $[15] million" or "in 196[9]".
+_FOOTNOTE = re.compile(
+    r"\[\\?\[[^\[\]\n\\]{1,30}\\?\]\]\([^()\s\[]*(?:\([^()\s\[]*\)[^()\s\[]*)?\)"
+    r"|(?<=[^\W\d_]|[.,;:!?)\"”’%\]])\[(?:\d{1,3}|[a-z])\]"
+)
 
 
 def clean_markdown(text: str) -> str:
-    """Drop images and lines that are only links (menus, footers); keep link text elsewhere."""
+    """Drop images, footnote marks and lines that are only links (menus, footers); keep link text
+    elsewhere."""
     lines = []
-    for line in _IMAGE.sub("", whole_text(text[:RAW_INPUT_CHARS])).splitlines():
+    for line in _FOOTNOTE.sub("", _IMAGE.sub("", whole_text(text[:RAW_INPUT_CHARS]))).splitlines():
         if (
             not line.lstrip().startswith("#")
             and _LINK.search(line)
@@ -194,6 +201,7 @@ STOPWORDS = frozenset(
     "them than then into over about after before more most less any all can could will would "
     "been being who what when where which why how one two also only very such there here".split()
 )
+MAX_SENTENCE_CHARS = 1200  # what is left of a longer sentence is cut into pieces of
 MAX_UNIT_CHARS = 400
 
 
@@ -214,13 +222,25 @@ def claim_terms(claim: str) -> dict[str, float]:
 
 
 def _units(text: str) -> list[tuple[int, int]]:
-    """(start, end) spans of sentences, long ones split at whitespace."""
-    spans, start = [], 0
-    for end in [*sentence_ends(text), len(text)]:
-        while end - start > MAX_UNIT_CHARS:
+    """(start, end) spans of sentences, very long ones cut into pieces. A list of false claims
+    stays in one piece with its opening line; items that are too much for that are left out."""
+    ends = sentence_ends(text)
+    lists = doubted_lists(text, ends)
+    spans: list[tuple[int, int]] = []
+    start = k = 0
+    for end in [*ends, len(text)]:
+        while k < len(lists) and lists[k][2] <= start:
+            k += 1
+        if k < len(lists) and lists[k][0] < start:  # an item of the list
+            if spans and spans[-1][1] == start and end - spans[-1][0] <= MAX_SENTENCE_CHARS:
+                spans[-1] = spans[-1][0], end
+            start = end
+            continue
+        while end - start > MAX_SENTENCE_CHARS:
             cut = text.rfind(" ", start + 1, start + MAX_UNIT_CHARS)
             cut = cut if cut > start else start + MAX_UNIT_CHARS
-            spans.append((start, cut))
+            if text[start:cut].strip():
+                spans.append((start, cut))
             start = cut
         if text[start:end].strip():
             spans.append((start, end))
@@ -417,7 +437,7 @@ class Search:
         cached results may not be shared between customers."""
         scope = {"scope": s} if (s := cache_scope()) else {}
         day = day_of(self.store.now())
-        blob = json.dumps({"q": query, "v": 5, "day": day, **params, **scope}, sort_keys=True)
+        blob = json.dumps({"q": query, "v": 6, "day": day, **params, **scope}, sort_keys=True)
         return hashlib.sha256(blob.encode()).hexdigest()
 
     async def search_web(self, query: str) -> list[RawResult]:

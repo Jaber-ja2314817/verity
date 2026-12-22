@@ -167,6 +167,10 @@ def test_a_long_exact_copy_is_accepted():
          "safe for children under the age of five"),
         ("A few countries support the proposal of the European Commission.",
          "Few countries support the proposal of the European Commission."),
+        ("The vaccine was not as effective in people over the age of 80.",
+         "The vaccine was not effective in people over the age of 80."),
+        ("The virus is not just a flu, the doctors at the clinic say.",
+         "The virus is not a flu, the doctors at the clinic say."),
         # numbers, signs and units
         ("About 40% of the patients died during the study, the doctors said.",
          "About 40 patients died during the study, the doctors said."),
@@ -196,6 +200,10 @@ def test_a_long_exact_copy_is_accepted():
          "Le maire a dépensé trois mille euros pour la nouvelle école."),
         ("Depremde on bin kişi hayatını kaybetti, yetkililer dün açıkladı.",
          "Depremde bin kişi hayatını kaybetti, yetkililer dün açıkladı."),
+        ("وأعلنت الوزارة أن عدد الإصابات بلغ ١٢٣٤ إصابة يوم الأحد.",
+         "وأعلنت الوزارة أن عدد الإصابات بلغ 1235 إصابة يوم الأحد."),
+        ("وبلغت الزيادة في عدد السكان ٢٫٥٪ في العام الماضي.",
+         "وبلغت الزيادة في عدد السكان 25% في العام الماضي."),
         ("Over to hundre mennesker ble drept i angrepet i går kveld.",
          "Over hundre mennesker ble drept i angrepet i går kveld."),
     ],
@@ -224,6 +232,20 @@ def test_small_words_and_signs_that_matter(source, quote):
          "The president can't stand for the office a third time."),
         ("Le budget est de 1 200 euros par personne et par an.",
          "Le budget est de 1200 euros par personne et par an."),
+        ("وبلغ عدد السكان ١٬٢٣٤٬٥٦٧ نسمة بزيادة ٢٫٥٪ في العام الماضي.",
+         "وبلغ عدد السكان 1,234,567 نسمة بزيادة 2.5% في العام الماضي."),
+        ("وأعلنت الوزارة أن عدد الإصابات بلغ ١٢٣٤ إصابة يوم الأحد.",
+         "واعلنت الوزارة ان عدد الاصابات بلغ 1234 اصابة يوم الاحد"),
+        ("Scientists say that CO₂ levels in the area of 31,722 km² are high.",
+         "Scientists say that CO2 levels in the area of 31,722 km2 are high."),
+        ("Scientists say that CO2 levels in the area of 31,722 km2 are high.",
+         "Scientists say that CO₂ levels in the area of 31,722 km² are high."),
+        ("India won the T20 World Cup in Barbados in the summer of 2024.",
+         "India won T20 World Cup in Barbados in the summer of 2024."),
+        ("Between 5% – 10% of the patients had a fever after the first dose.",
+         "Between 5%–10% of the patients had a fever after the first dose."),
+        ("At 20°–25° the plants in the garden grew twice as fast.",
+         "At 20° – 25° the plants in the garden grew twice as fast."),
         ("The talks between the two sides also covered trade.",
          "Talks between the two sides covered trade."),
     ],
@@ -247,9 +269,106 @@ def test_the_whole_sentence_is_shown_also_with_short_forms_in_it():
 
 def test_a_very_long_sentence_does_not_lose_its_negation():
     start = "evidence that the drug causes cancer in humans was found,"
-    rest = " the agency said after" + " a long review of many papers" * 20 + "."
+    rest = " the agency said after" + " a long review of the many papers" * 20 + "."
     assert find_quote(start, f"No good {start}{rest}") is None
+    assert find_quote(start, f"The claim that {start}{rest[:-1]}, is false.") is None
+    german = "Dass der Minister das Geld von der Firma bekommen hat,"
+    more = " wie es in einem Brief an die Zeitung hieß," * 20 + " ist nicht wahr."
+    assert find_quote(german, german + more) is None
+    assert find_quote(german + more, german + more) == german + more
     assert find_quote(start, f"Some {start}{rest}") == f"Some {start}"
+
+
+FALSE_CLAIMS = """The office for health looked at 5 videos. The following claims in them are false:
+
+1. The vaccine contains a microchip that tracks people. It is as small as a grain.
+2. The vaccine causes cancer in children under the age of twelve.
+
+The office will look at more videos next week and publish the result."""
+
+
+@pytest.mark.parametrize(
+    "source, quote, shown",
+    [
+        (FALSE_CLAIMS, "The vaccine causes cancer in children under the age of twelve",
+         "The office for health looked at 5 videos. The following claims in them are false: 1. The "
+         "vaccine contains a microchip that tracks people. It is as small as a grain. 2. The "
+         "vaccine causes cancer in children under the age of twelve."),
+        (FALSE_CLAIMS, "The office will look at more videos next week",
+         "The office will look at more videos next week and publish the result."),
+        ("## Myths about the virus\n\n* Hot water with lemon kills the virus in the throat",
+         "Hot water with lemon kills the virus in the throat",
+         "Myths about the virus * Hot water with lemon kills the virus in the throat"),
+        ("Claim:\nThe moon landing was filmed in a studio in Nevada. It was on Facebook.",
+         "The moon landing was filmed in a studio in Nevada",
+         "Claim: The moon landing was filmed in a studio in Nevada."),
+        ("Diese Behauptungen sind falsch:\n- Die Impfung macht Kinder und Erwachsene krank",
+         "Die Impfung macht Kinder und Erwachsene krank",
+         "Diese Behauptungen sind falsch: - Die Impfung macht Kinder und Erwachsene krank"),
+        ("You cannot get the virus from\n* a mosquito that has bitten a person who is ill",
+         "a mosquito that has bitten a person who is ill",
+         "You cannot get the virus from * a mosquito that has bitten a person who is ill"),
+        ("The office gives this advice:\n- Wash your hands often with soap and hot water",
+         "Wash your hands often with soap and hot water",
+         "Wash your hands often with soap and hot water"),
+        ("## The minister did not resign\n\nThe minister said on Friday that the talks go on.",
+         "The minister said on Friday that the talks go on",
+         "The minister said on Friday that the talks go on."),
+    ],
+)  # fmt: skip
+def test_an_item_of_a_list_is_shown_with_the_line_that_calls_it_false(source, quote, shown):
+    assert find_quote(quote, source) == shown
+
+
+def test_an_item_far_down_a_list_of_false_claims_is_not_shown():
+    items = "".join(f"\n- The vaccine number {i} makes all of the people ill" for i in range(40))
+    source = f"These claims about the vaccines are false:{items}"
+    assert find_quote("The vaccine number 3 makes all of the people ill", source) is not None
+    assert find_quote("The vaccine number 30 makes all of the people ill", source) is None
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Macron veut supprimer toutes les pensions des veuves en 2025 ?",
+        "Le ministre a dit qu'il était « très content du résultat de la réunion »",
+        "❌ Drink bleach once a day to kill the virus in your body.",
+        "Drink bleach once a day to kill the virus in your body ❌",
+        "< 5 % der Patienten hatten nach der ersten Dosis noch Fieber.",
+    ],
+)
+def test_a_sign_with_a_space_before_or_after_it_is_shown(source):
+    words = source.strip("❌<?» ").rstrip(".")
+    assert find_quote(words, f"{source}\n\nMore text.") == source
+    row = "| Drink bleach once a day to kill the virus in your body | ❌ |"
+    assert "❌" in find_quote("Drink bleach once a day to kill the virus in your body", row)
+
+
+def test_a_sentence_ends_at_its_footnote_mark():
+    first = "The tower was built in the year 1889 by the company of Eiffel.[1]"
+    source = f"{first} {'It is not the tallest one of them.[2] ' * 12}"
+    assert find_quote(first.removesuffix("[1]"), source) == first
+
+
+def test_a_joined_quote_keeps_the_word_false():
+    claim = "Vaccinated children get autism ten times as often as other children."
+    verdict = "That claim is false, says the institute in Berlin."
+    assert find_quote(f"{claim} {verdict}", f"{claim}\n[...]\n{verdict}") == verdict
+    german = "Geimpfte Kinder erkranken zehnmal so oft an Autismus wie andere Kinder."
+    verdict = "Das ist nicht wahr, sagt das Institut in Berlin."
+    assert find_quote(f"{german} {verdict}", f"{german}\n[...]\n{verdict}") is None
+
+
+def test_a_hindi_sentence_is_shown_with_its_not_at_the_end():
+    source = (
+        "सोशल मीडिया पर पिछले कुछ दिनों से एक वीडियो तेजी से वायरल हो रहा है "
+        "जिसमें कहा जा रहा है कि कोरोना की वैक्सीन लगवाने से महिलाओं और पुरुषों "
+        "में बांझपन की समस्या हो जाती है लेकिन स्वास्थ्य मंत्रालय के अनुसार "
+        "इस बात का कोई वैज्ञानिक सबूत नहीं है।"
+    )
+    quote = "कोरोना की वैक्सीन लगवाने से महिलाओं और पुरुषों में बांझपन की समस्या हो जाती है"
+    assert find_quote(quote, f"{source} यह दूसरा वाक्य है।") == source
+    assert find_quote(quote.replace("जाती", "जाता"), source) is None
 
 
 def test_of_two_similar_sentences_the_closer_one_is_shown():

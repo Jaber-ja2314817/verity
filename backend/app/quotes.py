@@ -1,11 +1,18 @@
 import re
 import unicodedata
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
-from .sentences import sentence_ends
-from .words import is_english, lacks_accents, same_word, without_accents
+from .sentences import doubted_lists, sentence_ends
+from .words import (
+    DENIALS,
+    NEGATIONS,
+    is_english,
+    lacks_accents,
+    same_word,
+    without_accents,
+)
 
 
 def normalize(s: str) -> str:
@@ -35,14 +42,18 @@ def verify_quote(quote: str, source_text: str, min_words: int = 6) -> bool:
 # model's version. The words that may differ are English. On a page in another language only
 # accents and "1 000" may, since "cent" is a hundred in French and "on" is ten in Turkish.
 
-_WORD = r"\d+(?:[.,]\d+)*|[^\W\d_]+"
+# In Hindi and other scripts of India the vowel signs are part of the word.
+_MARKS = "".join(c for c in map(chr, range(0x900, 0xE00)) if unicodedata.category(c)[0] == "M")
+_RAISED = "²³¹⁰-⁹₀-₉"  # CO₂ and km² are also written CO2 and km2
+_WORD = rf"\d+(?:[.,٫٬]\d+)*|(?:[^\W\d_{_RAISED}]|[{_MARKS}])+|[{_RAISED}]+"
+_ARABIC = str.maketrans("٫٬", ".,")  # decimal and thousands marks
 _CURRENCY = "$€£¥₹₽₺₪₩"
 # A minus sign stands right before a number and after a space or "(". The dash in 3-5 is none.
-_TOKEN = re.compile(rf"{_WORD}|[%{_CURRENCY}]|(?<![\w)\]−–-])[−–-](?=[{_CURRENCY}]?\d)")
-_SIGNS = {"%": "percent", "-": "minus", "−": "minus", "–": "minus"}
+_TOKEN = re.compile(rf"{_WORD}|[%٪{_CURRENCY}]|(?<![\w)\]%٪°−–-])[−–-](?=[{_CURRENCY}]?\d)")
+_SIGNS = {"%": "percent", "٪": "percent", "-": "minus", "−": "minus", "–": "minus"}
 _ELLIPSIS = re.compile(rf"{GAP.pattern}|\.{{3,}}|…")  # where a model's quote skips text
-NEGATIONS = frozenset("not no never nor neither none nobody nothing nowhere cannot without".split())
 CONTRACTED = {"can": "can", "won": "will", "shan": "shall"}  # stems of can't, won't, shan't
+_APOSTROPHES = ("'", "’", "‘", "`", "´", "ʼ")
 ARTICLES = frozenset("a an the this that these those".split())
 # Words a quote may drop or add without changing its meaning. Not "was" or "by" (was attacked by),
 # nor "to" (fell to 5%).
@@ -51,6 +62,7 @@ MIN_RATIO = 0.8  # token similarity between the model's quote and the source spa
 MAX_NEAR_WORDS = 200  # a longer one that is no exact copy is a model that repeats itself
 MAX_QUOTE_PARTS = 5  # pieces between "..." that are tried, longest first
 MAX_SENTENCE_WORDS = 80  # a match grows to its whole sentence(s) up to this many words
+MAX_LONG_WORDS = 160  # the same where only a longer text is sure to have the "not"
 
 
 @dataclass
@@ -58,6 +70,7 @@ class _Indexed:
     text: str  # NFC form of the source; spans index into it
     words: list[str]
     spans: list[tuple[int, int]]
+    ends: list[int]  # where each sentence ends
     unit: list[int]  # sentence number of each word (sentences never cross a gap)
     chunk: list[int]  # passage number of each word, between "[...]" gaps
     english: bool  # accents are left out of `words`, and small differences are allowed
@@ -65,36 +78,43 @@ class _Indexed:
 
 def _word(raw: str) -> str:
     w = _SIGNS.get(raw) or unicodedata.normalize("NFKC", raw).lower().replace("i\u0307", "i")
+    if w[0].isdecimal() and not w.isascii():  # ١٢٣٤ -> 1234
+        w = "".join(str(unicodedata.decimal(c, c)) for c in w.translate(_ARABIC))
     return re.sub(r",(?=\d{3}(?!\d))", "", w)  # 1,000 -> 1000; 2.5 and 2,5 stay as they are
 
 
-def _uncontract(words: list[str]) -> list[str]:
-    """isn't -> is not, can't -> can not: the tokens "isn", "t" become "is", "not"."""
-    out = list(words)
-    for i in range(1, len(out)):
-        if out[i] == "t" and out[i - 1].endswith("n") and len(out[i - 1]) > 2:
-            out[i - 1], out[i] = CONTRACTED.get(out[i - 1], out[i - 1][:-1]), "not"
-    return out
+def _tokens(text: str) -> tuple[list[str], list[tuple[int, int]]]:
+    """Words of the text and where they are. isn't -> is not, can't -> can not: the tokens "isn",
+    "t" become "is", "not"; but "won T20" stays."""
+    matches = list(_TOKEN.finditer(text))
+    words = [_word(m.group()) for m in matches]
+    for i in range(1, len(words)):
+        if words[i] == "t" and words[i - 1].endswith("n") and len(words[i - 1]) > 2:
+            between = text[matches[i - 1].end() : matches[i].start()]
+            if between in _APOSTROPHES or between == " " and matches[i].group() == "t":
+                words[i - 1] = CONTRACTED.get(words[i - 1], words[i - 1][:-1])
+                words[i] = "not"
+    return words, [m.span() for m in matches]
 
 
 def _words(text: str) -> list[str]:
-    raw = [_word(m.group()) for m in _TOKEN.finditer(unicodedata.normalize("NFC", text))]
-    return _uncontract(raw)
+    return _tokens(unicodedata.normalize("NFC", text))[0]
 
 
 def _index(source_text: str) -> _Indexed:
     text = unicodedata.normalize("NFC", source_text)
-    matches = list(_TOKEN.finditer(text))
-    words = _uncontract([_word(m.group()) for m in matches])
-    english = is_english(words)
+    words, spans = _tokens(text)
+    english = is_english(text)
     chunk_cuts = [m.end() for m in GAP.finditer(text)]
-    cuts = sorted(chunk_cuts + sentence_ends(text))
+    ends = sentence_ends(text)
+    cuts = sorted(chunk_cuts + ends)
     return _Indexed(
         text=text,
         words=[without_accents(w) for w in words] if english else words,
-        spans=[m.span() for m in matches],
-        unit=[bisect_right(cuts, m.start()) for m in matches],
-        chunk=[bisect_right(chunk_cuts, m.start()) for m in matches],
+        spans=spans,
+        ends=ends,
+        unit=[bisect_right(cuts, a) for a, _ in spans],
+        chunk=[bisect_right(chunk_cuts, a) for a, _ in spans],
         english=english,
     )
 
@@ -108,7 +128,7 @@ def _quote_parts(quote: str) -> list[str]:
 
 
 def _negations(words: list[str]) -> list[str]:
-    return sorted(w for w in words if w in NEGATIONS)
+    return sorted(w for w in words if w in NEGATIONS or w in DENIALS)
 
 
 def _replaceable(a: list[str], b: list[str], english: bool) -> bool:
@@ -136,6 +156,8 @@ def _droppable(words: list[str], start: int, end: int, english: bool) -> bool:
         return False
     if dropped[0] == "s" and start > 0 and words[start - 1][0].isdigit():
         return False  # 1980s is not 1980
+    if start > 0 and words[start - 1] == "not" and dropped[0] in ("as", "just", "very", "that"):
+        return False  # not as effective is not "not effective"
     return not (dropped[-1] == "a" and words[end : end + 1] in (["few"], ["little"]))
 
 
@@ -231,6 +253,8 @@ def _glued(q: list[str], src: _Indexed, min_words: int) -> tuple[int, int] | Non
     filler = FILLER if src.english else frozenset()
     if len(pieces) < 2 or not filler.issuperset(w for i, w in enumerate(q) if i not in covered):
         return None
+    if not src.english:
+        return None  # a "not" in another language is not known here
     pairs = zip(pieces, pieces[1:], strict=False)
     if any(src.chunk[x[1] + x[2] - 1] == src.chunk[y[1]] for x, y in pairs):
         return None  # a gap inside one passage means the model skipped real text
@@ -247,26 +271,42 @@ def _glued(q: list[str], src: _Indexed, min_words: int) -> tuple[int, int] | Non
     return start, start + size
 
 
+_TICKS = "❌✗✘✖❎🚫⛔✅✔"  # in lists of myths and facts
+_SIGN_BEFORE = re.compile(rf"(?:[{_TICKS}]\ufe0f?|[<«])[^\S\n]*$")
+_SIGN_AFTER = re.compile(rf"[^\S\n]+[?؟!»;\u037e]+|[^\S\n|]*(?:\|[^\S\n]*)?[{_TICKS}]\ufe0f?")
+
+
 def _display(src: _Indexed, i: int, j: int) -> str | None:
-    """Source text of words i..j, grown to whole sentences, plus adjacent punctuation such as $, %
-    or closing quotes. None if a very long sentence would lose a "not" that way."""
+    """Source text of words i..j, grown to whole sentences and the line that opens a list of false
+    claims, plus signs around it such as $, %, ? or closing quotes. None if the text is too long to
+    show and a part that is left out may say "not"."""
     lo, hi = i, j
     while lo > 0 and src.unit[lo - 1] == src.unit[i]:
         lo -= 1
     while hi < len(src.words) and src.unit[hi] == src.unit[j - 1]:
         hi += 1
-    if hi - lo <= MAX_SENTENCE_WORDS:
+    left_out = src.words[lo:i] + src.words[j:hi]
+    if hi - lo <= (MAX_SENTENCE_WORDS if src.english else MAX_LONG_WORDS):
         i, j = lo, hi
-    elif NEGATIONS.intersection(src.words[lo:i] + src.words[j:hi]):
+    elif left_out and (not src.english or _negations(left_out)):
         return None
     elif j - lo <= MAX_SENTENCE_WORDS:
         i = lo  # what comes first often says how to read the rest: "The minister denied that"
     text, start, end = src.text, src.spans[i][0], src.spans[j - 1][1]
+    for opening, first, last in doubted_lists(text, src.ends):
+        if first <= start < last:
+            start = opening
+            if j - bisect_left(src.spans, (start, 0)) > MAX_LONG_WORDS:
+                return None
     for _ in range(3):
         if start > 0 and _is_punct(text[start - 1]):
             start -= 1
         if end < len(text) and _is_punct(text[end]):
             end += 1
+    if before := _SIGN_BEFORE.search(text, max(0, start - 9), start):
+        start = before.start()
+    if after := _SIGN_AFTER.match(text, end):
+        end = after.end()
     return " ".join(text[start:end].split())
 
 
@@ -284,6 +324,7 @@ def find_quote(
     src = _index(source_text)
     if not src.words:
         return None
+    total = len(_words(quote))
     for part in _quote_parts(quote):
         q = [without_accents(w) if src.english else w for w in _words(part)]
         size = len(re.findall(_WORD, part))  # without signs such as % and $
@@ -291,7 +332,7 @@ def find_quote(
         if size < (min_words_number if has_number else min_words):
             continue
         span = _exact(q, src)
-        if span is None and min_words <= size and len(q) <= MAX_NEAR_WORDS:
+        if span is None and min_words <= size and total <= MAX_NEAR_WORDS:
             span = _near(q, src, min_words) or _glued(q, src, min_words)
         text = _display(src, *span) if span else None
         if text and verify_quote(text, source_text, min(size, min_words)):  # belt and braces

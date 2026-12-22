@@ -5,6 +5,7 @@ accepted one with another meaning would be wrong."""
 import re
 import unicodedata
 
+ALEF = "\u0627"
 MIN_LETTERS = 5  # shorter words that look alike are too often different words
 MAX_LETTERS = 40  # the time some patterns take grows with the square of the length
 
@@ -54,14 +55,23 @@ _LE = re.compile("([aiou]|um)ble$|(bt|mp|ng|nt)le$")  # visible, visibly; not ap
 _DOUBLES = re.compile("^[^aeiou]+[aeiou][^aeiouwxy]$")  # strip, stripped; striped is of stripe
 
 
+NEGATIONS = frozenset("not no never nor neither none nobody nothing nowhere cannot without".split())
+# Words that say that a claim is not true.
+DENIALS = frozenset(
+    "false falsely untrue denied denies deny denying rejected rejects reject refuted refutes hoax "
+    "myth myths fake wrong incorrect unfounded baseless debunked misleading".split()
+)
 # Common words that no other widespread language has.
-ENGLISH = frozenset("the and that with this from which were would their who they about".split())
+ENGLISH = frozenset("the and that with this from which were would their they about".split())
 _LETTERS = str.maketrans({"ł": "l", "ø": "o", "đ": "d", "ı": "i", "ß": "ss", "æ": "ae", "œ": "oe"})
 
 
-def is_english(words: list[str]) -> bool:
-    """English text has about one of these in eight words, other text hardly any."""
-    return 25 * sum(w in ENGLISH for w in words) >= len(words)
+def is_english(text: str) -> bool:
+    """English text has about one of these in eight words, other text hardly any. Names and
+    numbers do not count, or a page with a large table would not be English."""
+    words = re.findall(r"[^\W\d_]+", text)
+    small = sum(not w[0].isupper() for w in words)
+    return 25 * sum(w.lower() in ENGLISH for w in words) >= (small or len(words))
 
 
 def same_word(x: str, y: str) -> bool:
@@ -87,13 +97,17 @@ def without_accents(word: str) -> str:
 def lacks_accents(copy: str, original: str) -> bool:
     """For pages in other languages: is `copy` the same word with some accents dropped? Not one
     that can change the meaning: ä, ö, ü and å (würde, wurde), the accent on the last vowel
-    (publié, publie), and marks that make another letter, as in Russian й, Korean or Hindi."""
-    if len(copy) != len(original) or len(copy) < MIN_LETTERS:
+    (publié, publie), and marks that make another letter, as in Russian й, Korean or Hindi. In a
+    short word only the hamza on an Arabic alef may be missing."""
+    if len(copy) != len(original):
         return False
+    short = len(copy) < MIN_LETTERS
     bases = [unicodedata.normalize("NFD", c)[0] for c in original]
     last_vowel = max((i for i, b in enumerate(bases) if b in "aeiouy"), default=-1)
     return all(
-        a == c or (a == b and b < "\u0700" and c not in "äöüåй" and i != last_vowel)
+        a == c
+        or (a == b and b < "\u0700" and c not in "äöüåй" and i != last_vowel)
+        and (b == ALEF or not short)
         for i, (a, b, c) in enumerate(zip(copy, bases, original, strict=True))
     )  # Latin, Greek, Cyrillic and Arabic letters come before U+0700
 

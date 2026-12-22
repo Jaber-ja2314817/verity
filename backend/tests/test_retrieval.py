@@ -73,7 +73,42 @@ def test_clean_markdown():
     assert clean_markdown(md) == "# Title\nSee the report."
 
 
-@pytest.mark.parametrize("hostile", ["[", "![", "[a](", "![a](", "[a](b", "![](["])
+HOSTILE = ["[", "![", "[a](", "![a](", "[a](b", "![]([", "[[1", "a[1](", "[[1]](a("]
+
+
+def test_clean_markdown_drops_footnote_marks_only():
+    url = "https://en.wikipedia.org/wiki/Tower_(Paris)#cite_note-1"
+    page = f"It was built in 1889.[1] It[a] is high.[[2]]({url}) It is old.[\\[3\\]]({url})"
+    assert clean_markdown(page) == "It was built in 1889. It is high. It is old."
+    kept = "He paid $[15] million in 196[9] to [one] man [2] there."
+    assert clean_markdown(kept) == kept
+
+
+def test_a_long_sentence_keeps_its_beginning():
+    others = "He denied that the maker of the vaccine had paid him. " * 60
+    middle = "in a letter to the editors of the four largest papers of the country, " * 6
+    long = f"The ministry denied, {middle}that Moderna had paid the brother of Jan Kovac."
+    out = select_passages(others + long + others, "Moderna paid the brother of Jan Kovac", 1500)
+    assert long in out and len(out) <= 1500
+
+
+@pytest.mark.parametrize("many", [2, 60])
+def test_an_item_of_a_list_of_false_claims_keeps_the_opening_line(many):
+    items = [f"- The bridge in town number {i} fell down in the storm\n" for i in range(many)]
+    items.insert(many // 2, "- The vaccine contains a microchip that tracks people\n")
+    page = "Welcome to our page.\nThe following claims are all false:\n\n" + "".join(items)
+    claim = "The vaccine contains a microchip that tracks people"
+    out = select_passages(f"{page}\nMore news tomorrow.", claim, 2500)
+    assert ("microchip" in out) == (many == 2)  # too far away from the opening line: left out
+    assert "microchip" not in out or "The following claims are all false:" in out
+
+
+def test_runs_of_spaces_do_not_break_the_budget():
+    piece = "Nile,flows,north," + "x" * 373 + " " * 420 + "y" * 390 + " "
+    assert len(select_passages(piece * 40, "The Nile flows north", 2500)) <= 2500
+
+
+@pytest.mark.parametrize("hostile", HOSTILE)
 def test_a_hostile_page_does_not_block_the_server(hostile):
     """These took minutes: the time used to grow with the square of the length."""
     page = hostile * (1_000_000 // len(hostile))

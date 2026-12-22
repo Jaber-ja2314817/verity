@@ -48,6 +48,7 @@ claim claim2, unit units, hater hatred
 DROPPED_ACCENTS = """
 Erdoğan Erdogan, préféré préferé, références réferences, inflação inflacao, самолёт самолет
 объёма объема, الإعلان الاعلان, Kılıçdaroğlu Kılıçdaroglu, Świątek Swiątek
+أن ان, إلى الى, الأمم الامم
 """
 OTHER_WORDS = """
 würde wurde, wurde würde, hätte hatte, könnte konnte, wären waren, zählen zahlen, fördern fordern
@@ -55,6 +56,7 @@ Förderung Forderung, Lösung Losung, Zählung Zahlung, spåra spara, mördades 
 publié publie, publie publié, aumentó aumento, aumentará aumentara, pêcheur pécheur, zadania żądania
 민주주의를 민족주의를, 전달되었습니다 중단되었습니다, 일천만명이 이천만명이, ペット用品 ベッド用品
 ngoài ngoại, chiều chiếu, νόμος νομός, войны воины, voter votre, monter montre, bereit bereits
+مئة مية, لا لأ, là la, está esta
 """
 
 
@@ -98,8 +100,10 @@ def test_which_pages_are_english():
         "Die Zahl der Arbeitslosen ist im März gestiegen, wie das Amt am Montag mitteilte.",
         "Het aantal werklozen is in maart gestegen, of dat blijvend is, is niet bekend.",
     ]
-    assert is_english(english.lower().split())
-    assert not any(is_english(text.lower().split()) for text in others)
+    assert is_english(english)
+    table = "".join(f"\n| China | {year} | 1,397,715,000 | 18.1% |" for year in range(1990, 2020))
+    assert is_english(f"In 2019 the population of France was 67,059,887.{table}")
+    assert not any(is_english(text) for text in others)
 
 
 @pytest.mark.parametrize(

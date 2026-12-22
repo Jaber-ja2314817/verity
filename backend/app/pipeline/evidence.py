@@ -121,7 +121,8 @@ async def assess_evidence(
         source = by_id.get(item.source_id)
         if source is None or source.id in seen:
             continue
-        quote = find_quote(item.quote, source.content)
+        # in a thread: a hostile page can make this take a second
+        quote = await asyncio.to_thread(find_quote, item.quote, source.content)
         seen[source.id] = Evidence(
             source=source,
             stance=item.stance,
