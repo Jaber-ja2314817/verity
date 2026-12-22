@@ -19,6 +19,7 @@ import httpx
 from tavily.errors import BadRequestError
 
 from . import gdelt
+from .jsonutil import whole_text
 from .search import RAW_CACHE_CHARS, RawResult, Search, SearchUnavailable, iso_date
 from .store import Store
 from .trace import cache_scope, may_use_cache
@@ -257,7 +258,7 @@ class NewsSearch:
             raise NewsUnavailable("News search returned invalid JSON") from e
         if not isinstance(body, dict):
             raise NewsUnavailable("News search returned unexpected JSON")
-        return body
+        return whole_text(body)
 
     async def _page_text(self, url: str) -> str:
         """Readable article text, or "" when the page cannot be used."""

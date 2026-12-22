@@ -284,6 +284,41 @@ def test_a_checkout_paddle_will_not_change_is_replaced(shop):
     assert r.json()["url"].endswith("_ptxn=txn_2")
 
 
+def test_a_checkout_whose_change_was_not_answered_is_changed_again(shop):
+    """Or a visitor who goes back to Plus would be shown a checkout that charges for Pro."""
+    shop.post("/billing/checkout", {"plan": "plus"})
+    real = shop.paddle.answer
+
+    def lost(request):
+        response = real(request)
+        if request.method == "PATCH":
+            raise httpx.ReadTimeout("no answer")
+        return response
+
+    shop.paddle.answer = lost
+    assert shop.post("/billing/checkout", {"plan": "pro"}).status_code == 502
+    assert shop.paddle.transactions["txn_1"]["items"][0]["price_id"] == "pri_2"
+    shop.paddle.answer = real
+    assert shop.post("/billing/checkout", {"plan": "plus"}).json()["url"].endswith("_ptxn=txn_1")
+    assert shop.paddle.transactions["txn_1"]["items"][0]["price_id"] == "pri_1"
+
+
+def test_a_checkout_that_is_paid_while_it_is_changed(shop):
+    """In another tab. Opening a second one would sell a second plan."""
+    shop.post("/billing/checkout", {"plan": "plus"})
+    real = shop.paddle.answer
+
+    def paid_just_now(request):
+        if request.method == "PATCH":
+            shop.paddle.transactions["txn_1"]["status"] = "paid"
+        return real(request)
+
+    shop.paddle.answer = paid_just_now
+    r = shop.post("/billing/checkout", {"plan": "pro"})
+    assert r.status_code == 409 and "being processed" in r.json()["detail"]
+    assert list(shop.paddle.transactions) == ["txn_1"]
+
+
 async def test_two_checkouts_at_once_make_one_transaction(any_store):
     fake = FakePaddle()
     fake.slow_s = 0.05
@@ -301,9 +336,12 @@ def test_a_cancelled_plan_ends_without_a_last_webhook(shop):
     shop.subscribed(scheduled_change=end)
     shop.set_time(datetime(2027, 1, 24, 12, tzinfo=UTC))
     shop.login()
-    assert shop.me()["plan"]["id"] == "plus"  # a late webhook costs nobody their plan
+    me = shop.me()  # a late webhook costs nobody their plan
+    assert (me["plan"]["id"], me["subscription"]["status"]) == ("plus", "active")
     shop.set_time(datetime(2027, 1, 25, 12, tzinfo=UTC))
-    assert shop.me()["plan"]["id"] == "free"
+    me = shop.me()
+    assert (me["plan"]["id"], me["subscription"]["status"]) == ("free", "canceled")
+    assert shop.post("/billing/checkout", {"plan": "pro"}).status_code == 200
 
 
 def test_plans_bought_in_the_sandbox_end_when_selling_starts(shop):

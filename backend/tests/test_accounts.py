@@ -1,5 +1,7 @@
 import asyncio
 import smtplib
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -304,7 +306,11 @@ async def test_two_requests_cannot_both_create_the_last_key(any_store):
     await any_store.db.run(
         "INSERT INTO users (id, email, password_hash, created_at) VALUES ('u', 'e', 'p', 'c')"
     )
-    user = User("u", "e", "c", None)
+    await any_store.db.run(
+        "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+        ("s", "u", "c", "9999"),
+    )
+    user = User("u", "e", "c", None, session="s")
     results = await asyncio.gather(
         *(acc.create_key(user, f"k{i}", plan_or_free(None)) for i in range(6)),
         return_exceptions=True,
@@ -541,6 +547,15 @@ def test_without_email_there_is_no_reset(open_site):
 
 
 # ---- the mail client
+def test_mails_that_were_not_sent_do_not_count(open_site):
+    site = open_site(mailbox=Mailbox())
+    site.mail.broken = True
+    assert [site.signup().status_code for _ in range(4)] == [502] * 4
+    site.mail.broken = False
+    assert site.signup().json()["status"] == "check_email"
+    assert len(site.mail.sent) == 1
+
+
 class FakeSmtp:
     def __init__(self, log, fail=None):
         self.log, self.fail = log, fail
@@ -598,6 +613,25 @@ async def test_mail_errors_do_not_name_the_recipient(monkeypatch, error):
     with pytest.raises(MailError) as e:
         await SmtpMailer(mail_settings(smtp_security="tls")).send(EMAIL, "Hello", "Text")
     assert EMAIL not in str(e.value)
+
+
+async def test_a_mail_server_that_hangs_does_not_hold_up_the_site(monkeypatch):
+    """SQLite queries run on asyncio's own threads. There are few, so mail must not use them."""
+    release = threading.Event()
+
+    class Hanging(FakeSmtp):
+        def send_message(self, message):
+            release.wait(5)
+
+    monkeypatch.setattr(mailer_module.smtplib, "SMTP", Hanging([]))
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))
+    mailer = SmtpMailer(mail_settings())
+    sending = [asyncio.create_task(mailer.send(EMAIL, "Hello", "Text")) for _ in range(20)]
+    await asyncio.sleep(0.05)
+    assert await asyncio.wait_for(asyncio.to_thread(lambda: "free"), 1) == "free"
+    assert not any(t.done() for t in sending)
+    release.set()
+    await asyncio.gather(*sending)
 
 
 def test_https_is_read_from_the_first_proxy():
@@ -658,6 +692,19 @@ async def test_a_deleted_account_gets_no_new_check_or_key(any_store, monkeypatch
         await accounts.create_key(user, "app", load_plans()["free"])
     assert error.value.status == 401
     assert await any_store.get_check("c") is None and await any_store.list_api_keys() == []
+
+
+async def test_a_password_reset_leaves_no_key_behind(any_store, monkeypatch):
+    """A thief who is signed in could keep one, made while the owner chooses a new password."""
+    monkeypatch.setattr("app.passwords.LOG_N", 4)
+    accounts = Accounts(any_store, make_plain_settings())
+    token = await accounts.signup(EMAIL, PASSWORD, "1.1.1.1")
+    thief = await accounts.user_for(token)
+    await any_store.db.run("DELETE FROM sessions")  # as a reset does
+    with pytest.raises(AccountError) as error:
+        await accounts.create_key(thief, "app", load_plans()["free"])
+    assert error.value.status == 401 and "no longer signed in" in error.value.message
+    assert await any_store.list_api_keys() == []
 
 
 def test_a_check_that_died_does_not_block_deleting_the_account(open_site):

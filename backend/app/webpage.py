@@ -18,6 +18,8 @@ from typing import Any
 
 import httpx
 
+from .jsonutil import whole_text
+
 PAGE_TIMEOUT_S = 10  # DNS, redirects, download and reading the text together
 CONNECT_TIMEOUT_S = 4  # leaves time to try a second address
 PAGE_MAX_BYTES = 1_500_000  # after decompression
@@ -240,4 +242,4 @@ def _decode(body: bytes, charset: str) -> str:
     """`charset` is the page's own claim, already known to be a codec Python has."""
     if codecs.lookup(charset).name in ("idna", "punycode"):  # not for pages, and very slow
         charset = "utf-8"
-    return body.decode(charset, errors="replace")
+    return whole_text(body.decode(charset, errors="replace"))  # UTF-7 can spell half characters

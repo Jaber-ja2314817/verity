@@ -1,10 +1,11 @@
 import asyncio
 
 import pytest
-from conftest import FakeLLM, FakeSearch, raw_result
+from conftest import FakeLLM, FakeSearch, put_check, raw_result
 
 from app.config import Settings
 from app.events import EventBus
+from app.pipeline import orchestrator
 from app.pipeline.orchestrator import SEARCH_DOWN_MESSAGE, Deps, run_check
 from app.schemas import (
     CheckRecord,
@@ -55,7 +56,7 @@ async def run(deps: Deps, req: CheckRequest | None = None) -> CheckRecord:
         input_type="url" if req.url else "text",
         input_preview=(req.text or req.url or "")[:300],
     )
-    await deps.store.save_check(record)
+    await put_check(deps.store, record)
     await run_check("chk1", req, deps)
     saved = await deps.store.get_check("chk1")
     assert saved is not None
@@ -322,6 +323,43 @@ async def test_all_claims_failed_is_error(deps, fake_llm):
     assert rec.status == "error"
     assert "secret detail" not in rec.error
     assert deps.events.history("chk1")[-1] == {"type": "error", "message": rec.error}
+
+
+def one_good_claim(fake_llm, fake_search) -> None:
+    fake_search.default = [raw_result("https://a.com/x", PAGE_A, 0.9)]
+    fake_llm.queue("extract_claims", ClaimExtraction(language="en", claims=[claim(1, "Wall")]))
+    queue_claim(fake_llm, 1, ("q1", "q2", "q3"), assess((1, "refutes", QUOTE_A)))
+    fake_llm.queue("verdict_draft[claim 1]", verdict("FALSE", 80))
+    fake_llm.queue("verdict_jury[claim 1]", verdict("FALSE", 90))
+
+
+@pytest.mark.parametrize("arrived", [False, True])
+@pytest.mark.parametrize("lost", [2, 3, 4])
+async def test_one_lost_database_connection_costs_no_result(
+    deps, fake_llm, fake_search, monkeypatch, lost, arrived
+):
+    """Saves are: running, claims found, one claim, result. `arrived`: only the answer was lost."""
+    one_good_claim(fake_llm, fake_search)
+    monkeypatch.setattr(orchestrator, "SAVE_RETRY_DELAY_S", 0)
+    real, saves = deps.store.save_check, []
+
+    async def save_check(record):
+        saves.append(record.status)
+        if len(saves) == lost:
+            if arrived:
+                await real(record)
+            raise ConnectionError("server closed the connection")
+        return await real(record)
+
+    monkeypatch.setattr(deps.store, "save_check", save_check)
+    rec = await run(deps)
+    assert saves[:4] == ["running", "running", "running", "done"]
+    assert rec.status == "done" and rec.claims_counted == 1
+    assert [(c.failed, c.result.final.label) for c in rec.claims] == [(False, "FALSE")]
+    ends = ("claim_done", "done", "error")
+    events = [e for e in deps.events.history("chk1") if e["type"] in ends]
+    assert [e["type"] for e in events] == ["claim_done", "done"]
+    assert events[-1]["totals"] == rec.totals
 
 
 async def test_timeout_is_error(deps, fake_llm):

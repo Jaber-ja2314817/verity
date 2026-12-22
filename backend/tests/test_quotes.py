@@ -1,6 +1,8 @@
+import time
+
 import pytest
 
-from app.quotes import normalize, verify_quote
+from app.quotes import find_quote, normalize, verify_quote
 
 SOURCE = (
     "The Great Wall is not visible from low Earth orbit with the naked eye, "
@@ -104,8 +106,6 @@ PAGE = (
     ],
 )  # fmt: skip
 def test_find_quote_recovers_source_text(quote, expected):
-    from app.quotes import find_quote
-
     found = find_quote(quote, PAGE)
     assert found == expected
     assert verify_quote(found, PAGE)
@@ -130,22 +130,54 @@ def test_find_quote_recovers_source_text(quote, expected):
     ],
 )
 def test_find_quote_rejects_meaning_changes(quote):
-    from app.quotes import find_quote
-
     assert find_quote(quote, PAGE) is None
 
 
 def test_find_quote_never_runs_across_a_gap():
-    from app.quotes import find_quote
-
     found = find_quote("can be seen with the be seen with the unaided eye", PAGE)
     assert found == "be seen with the unaided eye from the Moon, astronauts say."
     assert "[...]" not in (find_quote("no manmade structures on Earth can be seen", PAGE) or "")
 
 
 def test_find_quote_spelling_variant_but_not_antonym():
-    from app.quotes import find_quote
-
     source = "The new policy was careful and its colour scheme is bright and cheerful today."
     assert find_quote("The new policy was careful and its color scheme is bright", source)
     assert find_quote("The new policy was careless and its colour scheme is bright", source) is None
+
+
+@pytest.mark.parametrize(
+    "pair",
+    ["colour color", "organisation organization", "analysed analyzed", "centres centers",
+     "travelled traveled", "defence defense", "catalogue catalog", "Zürich Zurich",
+     "anaemia anemia", "visible visibly", "countries country", "raised raises", "united unites"],
+)  # fmt: skip
+def test_the_same_word_in_another_spelling_or_form_matches(pair):
+    a, b = pair.split()
+    source = f"The report from last week says that {a} was the main topic of the meeting."
+    assert find_quote(f"says that {b} was the main topic of the meeting", source)
+
+
+@pytest.mark.parametrize(
+    "pair",
+    ["Austria Australia", "Niger Nigeria", "Slovakia Slovenia", "county country", "Guinea Guiana",
+     "hypertension hypotension", "interstate intrastate", "filled filed", "moral morale",
+     "personal personnel", "marital martial", "careful careless", "Johnson Johnston"],
+)  # fmt: skip
+def test_words_that_only_look_alike_do_not_match(pair):
+    for a, b in (pair.split(), reversed(pair.split())):
+        source = f"The report from last week says that {a} was the main topic of the meeting."
+        assert find_quote(f"says that {b} was the main topic of the meeting", source) is None
+
+
+@pytest.mark.parametrize(
+    "quote",
+    ["the cat sat on a mat and " * 600, "a b " * 3000, "a b a b a b a b a c... " * 1500,
+     "the cat sat on a mat and " * 28, "a b " * 98 + "c d",
+     "... ".join(["the cat sat on a mat and " * 28] * 5)],
+)  # fmt: skip
+def test_a_model_that_repeats_itself_does_not_block_the_server(quote):
+    """These took up to 50 seconds."""
+    start = time.perf_counter()
+    for page in (("the cat sat on the mat and " * 100)[:2500], ("a b a a b " * 500)[:2500]):
+        find_quote(quote, page)
+    assert time.perf_counter() - start < 2

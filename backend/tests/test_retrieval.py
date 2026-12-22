@@ -1,9 +1,11 @@
+import random
 import time
 from datetime import date
 from types import SimpleNamespace
 
 import pytest
 
+from app import search
 from app.config import Settings
 from app.pipeline.evidence import find_sources, render_sources
 from app.quotes import verify_quote
@@ -162,3 +164,49 @@ def test_render_sources_defuses_every_prompt_tag():
     for tag in ("</evidence", "</claim", "<claim", "<input"):
         assert tag not in out
     assert out.count("</source>") == 1 and 'domain="a.org\'x"' in out
+
+
+def slow_select_passages(text: str, claim: str, budget: int) -> str:
+    """The plain way: join everything again for every sentence that is tried."""
+    terms, units = claim_terms(claim), search._units(text)
+    scores = [search._unit_score(text[a:b], terms) for a, b in units]
+    threshold = min(2.0, sum(terms.values()))
+    seeds = [i for i in range(len(units)) if threshold and scores[i] >= threshold]
+    seeds.sort(key=lambda i: -scores[i])
+    chosen: set[int] = set()
+
+    def joined(indexes: set[int]) -> str:
+        parts, prev = [], -2
+        for i in sorted(indexes):
+            start = parts.pop()[0] if i == prev + 1 else units[i][0]
+            parts.append((start, units[i][1]))
+            prev = i
+        return search.PASSAGE_SEP.join(text[a:b].strip() for a, b in parts)
+
+    for j in seeds + [n for i in seeds for n in (i - 1, i + 1) if 0 <= n < len(units)]:
+        if len(joined(chosen | {j})) <= budget:
+            chosen.add(j)
+    return joined(chosen)
+
+
+def test_select_passages_chooses_like_the_plain_way():
+    rand = random.Random(1)
+    words = "The Nile flows. 1948 army? Costa Rica 21,196 km a. b! \n \n\n  - é".split(" ")
+    found = 0
+    for _ in range(3000):
+        text = " ".join(rand.choices(words, k=rand.randint(0, 120)))
+        claim = " ".join(rand.sample(words[:9], rand.randint(1, 6)))
+        budget = rand.choice([5, 20, 60, 200, 500])
+        passages = select_passages(text, claim, budget)
+        assert passages == slow_select_passages(text, claim, budget), (text, claim, budget)
+        found += bool(passages)
+    assert found > 1000
+
+
+@pytest.mark.parametrize("page", ["2\n" * 25_000, "2. " * 16_000, "2\n3\n" * 12_500])
+def test_a_page_of_tiny_sentences_does_not_block_the_server(page):
+    """This took 6 seconds, for each of up to 20 pages."""
+    start = time.perf_counter()
+    passages = select_passages(page, "Every even number greater than 2 is a sum of 2 primes.", 2500)
+    assert time.perf_counter() - start < 1.5
+    assert 2400 < len(passages) <= 2500

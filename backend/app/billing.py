@@ -41,6 +41,7 @@ ENDED_GRACE = timedelta(days=3)
 CHECKOUT_LOCK_S = 3 * PADDLE_TIMEOUT_S
 # A transaction the customer has not paid yet, so it can be shown again instead of a second one.
 UNPAID = ("draft", "ready")
+CANCELED = "canceled"  # of a transaction or a subscription
 NO_DECIMALS = ("CLP", "JPY", "KRW", "VND")
 
 UNREACHABLE = "The payment provider could not be reached. Nothing was charged. Please try again."
@@ -64,14 +65,18 @@ class Subscription:
     period_end: str | None
     ends_at: str | None  # set once it is cancelled: the plan works until then
 
+    def over(self, now: datetime) -> bool:
+        """Cancelled and past its end, also when the webhook that says so never arrived."""
+        if self.status == CANCELED:
+            return True
+        return bool(self.ends_at) and now >= datetime.fromisoformat(self.ends_at) + ENDED_GRACE
+
     def entitled(self, now: datetime) -> bool:
-        if self.status not in ENTITLED:
-            return False
-        return not self.ends_at or now < datetime.fromisoformat(self.ends_at) + ENDED_GRACE
+        return self.status in ENTITLED and not self.over(now)
 
     @property
     def will_charge(self) -> bool:
-        return self.status != "canceled" and self.ends_at is None
+        return self.status != CANCELED and self.ends_at is None
 
 
 SUBSCRIPTION_COLUMNS = "id, customer_id, plan_id, status, period_end, ends_at"
@@ -123,7 +128,7 @@ def parse_event(body: bytes) -> SubscriptionEvent | None:
         if occurred_at is None:
             raise ValueError("no occurred_at")
         change = data.get("scheduled_change") or {}
-        if data["status"] == "canceled":
+        if data["status"] == CANCELED:
             ends_at = _time(data.get("canceled_at")) or occurred_at
         else:
             ends_at = (
@@ -337,13 +342,13 @@ class Billing:
         )
         found = await self.paddle.transaction(last[0]) if last else None
         if last and found:
+            if found[0] in UNPAID:
+                if await self._about(user_id, last[0], last[1], price):
+                    return last[0]
+                # Refused. It may have been paid this very moment, so look again.
+                found = await self.paddle.transaction(last[0]) or (CANCELED, None)
             status, subscription_id = found
-            if status in UNPAID and await self._about(last[0], last[1], price):
-                await db.run(
-                    "UPDATE checkouts SET price_id = ? WHERE user_id = ?", (price, user_id)
-                )
-                return last[0]
-            if status not in (*UNPAID, "canceled") and subscription_id not in known:
+            if status not in (*UNPAID, CANCELED) and subscription_id not in known:
                 raise AccountError(409, PAYMENT_OPEN)
         transaction = await self.paddle.create_transaction(price, user_id)
         await db.run(
@@ -355,18 +360,22 @@ class Billing:
         )
         return transaction
 
-    async def _about(self, transaction_id: str, old_price: str, price: str) -> bool:
-        """Make an unpaid transaction about `price`. False: Paddle does not allow it."""
+    async def _about(self, user_id: str, transaction_id: str, old_price: str, price: str) -> bool:
+        """Make the account's unpaid transaction about `price`. False: Paddle does not allow it."""
         assert self.paddle is not None
         if old_price == price:
             return True
+        sql = "UPDATE checkouts SET price_id = ? WHERE user_id = ?"
+        # Unknown until Paddle answers: if the answer is lost, the next checkout must ask again.
+        await self.store.db.run(sql, ("", user_id))
         try:
             await self.paddle.change_transaction(transaction_id, price)
         except PaddleError as e:
             if 400 <= e.status < 500:
-                log.warning("paddle did not change a checkout (%s); opening another", e)
+                log.warning("paddle did not change a checkout (%s)", e)
                 return False
             raise
+        await self.store.db.run(sql, (price, user_id))
         return True
 
     async def _upgradable(self, user_id: str, plan_id: str) -> tuple[Subscription, str]:
@@ -383,8 +392,8 @@ class Billing:
         if subscription.status != "active" or subscription.ends_at:
             raise AccountError(
                 409,
-                "Your plan can't be changed while it is cancelled or a payment is open. See "
-                "Manage billing.",
+                "Your plan can't be changed during a trial, once it is cancelled or while a "
+                "payment is open. See Manage billing.",
             )
         return subscription, price
 

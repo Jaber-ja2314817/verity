@@ -12,9 +12,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from .accounts import AccountError, Accounts, User
-from .billing import WEBHOOK_MAX_BYTES, Billing
+from .billing import CANCELED, WEBHOOK_MAX_BYTES, Billing
 from .plans import Plan, load_plans
 from .ratelimit import rate_limit_ip
+from .store import FINISHED
 from .usage import (
     checks_scope,
     claims_scope,
@@ -188,7 +189,7 @@ def create_account_router(get_state: Callable[[], Any]) -> APIRouter:
             },
             "subscription": sub
             and {
-                "status": sub.status,
+                "status": CANCELED if sub.over(now) else sub.status,
                 "plan_id": sub.plan_id,
                 "period_end": sub.period_end,
                 "ends_at": sub.ends_at,
@@ -220,7 +221,10 @@ def create_account_router(get_state: Callable[[], Any]) -> APIRouter:
 
     @router.get("/account/checks")
     async def history(user: Me):
-        records = await get_state().store.list_checks(user_owner(user.id), HISTORY_LIMIT)
+        state = get_state()
+        records = await state.store.list_checks(user_owner(user.id), HISTORY_LIMIT)
+        if any(r.status not in FINISHED for r in records):
+            state.checks_open = True  # as for the page of a check
         return [
             {
                 "id": r.id,

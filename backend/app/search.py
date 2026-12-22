@@ -12,6 +12,7 @@ import httpx
 from tavily.errors import ForbiddenError, InvalidAPIKeyError, UsageLimitExceededError
 from tavily.errors import TimeoutError as TavilyTimeoutError
 
+from .jsonutil import whole_text
 from .reliability import domain_reliability
 from .schemas import Reliability, Source
 from .store import Store
@@ -167,7 +168,7 @@ _NAV_LEFTOVER = re.compile(r"[\s*\-+|•·>#,]*")
 def clean_markdown(text: str) -> str:
     """Drop images and lines that are only links (menus, footers); keep link text elsewhere."""
     lines = []
-    for line in _IMAGE.sub("", text[:RAW_INPUT_CHARS]).splitlines():
+    for line in _IMAGE.sub("", whole_text(text[:RAW_INPUT_CHARS])).splitlines():
         if (
             not line.lstrip().startswith("#")
             and _LINK.search(line)
@@ -223,33 +224,59 @@ def _unit_score(sentence: str, terms: dict[str, float]) -> float:
     return sum(weight for term, weight in terms.items() if term in words)
 
 
+class _Passages:
+    """Chosen sentences of a page. Neighbours are joined into one passage. Keeps the length of
+    the result up to date, so that a page of 50,000 one-word lines takes no longer than others."""
+
+    def __init__(self, text: str, units: list[tuple[int, int]]):
+        self.text = text
+        # Without the space around each sentence, so passages need no trimming.
+        self.units = [(b - len(text[a:b].lstrip()), a + len(text[a:b].rstrip())) for a, b in units]
+        self.last: dict[int, int] = {}  # first sentence of a passage -> its last one
+        self.first: dict[int, int] = {}  # and the other way round
+        self.chosen: set[int] = set()
+        self.length = -len(PASSAGE_SEP)  # of render(), once there is a passage
+
+    def _size(self, first: int, last: int) -> int:
+        return self.units[last][1] - self.units[first][0] + len(PASSAGE_SEP)
+
+    def add_if_fits(self, j: int, budget: int) -> None:
+        if j in self.chosen:
+            return
+        first, last = self.first.get(j - 1, j), self.last.get(j + 1, j)
+        length = self.length + self._size(first, last)
+        if first < j:
+            length -= self._size(first, j - 1)
+        if last > j:
+            length -= self._size(j + 1, last)
+        if length > budget:
+            return
+        self.chosen.add(j)
+        self.length = length
+        self.first.pop(j - 1, None)
+        self.last.pop(j + 1, None)
+        self.last[first], self.first[last] = last, first
+
+    def render(self) -> str:
+        passages = sorted(self.last.items())
+        return PASSAGE_SEP.join(self.text[self.units[a][0] : self.units[b][1]] for a, b in passages)
+
+
 def select_passages(text: str, claim: str, budget: int) -> str:
     """Best claim-matching sentences, then their neighbours, up to budget chars, in page order.
     Empty string when no sentence matches the claim well enough."""
     terms = claim_terms(claim)
     units = _units(text)
     scores = [_unit_score(text[a:b], terms) for a, b in units]
-    chosen: set[int] = set()
-
-    def render(idx: set[int]) -> str:
-        parts, prev = [], -2
-        for i in sorted(idx):
-            if i == prev + 1:
-                parts[-1] = (parts[-1][0], units[i][1])
-            else:
-                parts.append(units[i])
-            prev = i
-        return PASSAGE_SEP.join(text[a:b].strip() for a, b in parts)
-
+    chosen = _Passages(text, units)
     threshold = min(2.0, sum(terms.values()))  # one shared common word is not a match
     ranked = sorted(range(len(units)), key=lambda i: (-scores[i], i))
     seeds = [i for i in ranked if threshold > 0 and scores[i] >= threshold]
     context = [n for i in seeds for n in (i - 1, i + 1) if 0 <= n < len(units)]
     # Matching sentences first, best first; then their neighbours as context.
     for j in seeds + context:
-        if j not in chosen and len(render(chosen | {j})) <= budget:
-            chosen.add(j)
-    return render(chosen)
+        chosen.add_if_fits(j, budget)
+    return chosen.render()
 
 
 def source_text(r: RawResult, claim: str, budget: int) -> str:
@@ -390,8 +417,9 @@ class Search:
         if may_use_cache():
             response = await self.store.cache_get(key, self.cache_hours)
         if response is None:
-            response = _shrink(await self._search_with_retry(query, params))
+            found = await self._search_with_retry(query, params)
             count_search_credits(ADVANCED_CREDITS if self.depth == "advanced" else BASIC_CREDITS)
+            response = await asyncio.to_thread(_shrink, found)  # long pages take a while
             await self.store.cache_put(key, response, prune_hours=self.cache_hours)
         results = (response or {}).get("results") or []
         return [raw for r in results if isinstance(r, dict) and (raw := _to_raw(r))]
@@ -440,7 +468,7 @@ def _shrink(response: Any) -> Any:
     for r in response.get("results") or []:
         if not isinstance(r, dict):
             continue
-        kept = {k: r.get(k) for k in ("url", "title", "content", "favicon", "score")}
+        kept = {k: whole_text(r.get(k)) for k in ("url", "title", "content", "favicon", "score")}
         kept["published_date"] = iso_date(r.get("published_date")) or url_date(r.get("url") or "")
         if isinstance(raw := r.get("raw_content"), str) and raw:
             text = clean_markdown(raw)

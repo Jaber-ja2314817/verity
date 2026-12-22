@@ -48,6 +48,7 @@ WRONG_LOGIN_EMAIL = (
 )
 BAD_LINK = "This link is invalid or has expired. Please request a new one."
 TOO_MANY = "Too many attempts. Please wait and try again."
+SIGNED_OUT = "You are no longer signed in. Sign in again to continue."
 MAIL_FAILED = "We couldn't send the email. Please try again in a few minutes."
 
 
@@ -67,10 +68,15 @@ class User:
     email: str
     created_at: str
     email_verified_at: str | None
+    session: str  # the hash of the session they are signed in with
 
 
 def _hash(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _mail_bucket(email: str) -> str:
+    return f"mail:{_hash(email)[:32]}"
 
 
 def normalize_email(raw: str) -> str:
@@ -102,7 +108,12 @@ class Accounts:
         )
         if row is None:  # deleted at this very moment
             raise AccountError(502, MAIL_FAILED)
-        await (self._send_exists if row[1] else self._send_welcome)(row[0], email)
+        if await self._may_mail(email):
+            try:
+                await (self._send_exists if row[1] else self._send_welcome)(row[0], email)
+            except AccountError:  # nothing arrived, so it does not count
+                await self.store.take_back_hit(_mail_bucket(email))
+                raise
         return None
 
     async def _signup_with_password(self, email: str, password: str, ip: str) -> str:
@@ -155,7 +166,7 @@ class Accounts:
         if not token:
             return None
         row = await self.store.db.one(
-            "SELECT u.id, u.email, u.created_at, u.email_verified_at FROM sessions s "
+            "SELECT u.id, u.email, u.created_at, u.email_verified_at, s.token_hash FROM sessions s "
             "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?",
             (_hash(token), self.store.now().isoformat()),
         )
@@ -253,8 +264,6 @@ class Accounts:
         return f"{self.settings.public_url}/reset-password#token={token}"
 
     async def _send_welcome(self, user_id: str, email: str) -> None:
-        if not await self._may_mail(email):
-            return
         link = await self._link(user_id, "welcome", WELCOME_HOURS)
         await self._send(
             email,
@@ -285,8 +294,6 @@ class Accounts:
             log.exception("could not send a password link")
 
     async def _send_exists(self, user_id: str, email: str) -> None:
-        if not await self._may_mail(email):
-            return
         link = await self._link(user_id, "reset", RESET_HOURS)
         await self._send(
             email,
@@ -299,8 +306,7 @@ class Accounts:
 
     async def _may_mail(self, email: str) -> bool:
         """Nobody can use Verity to flood a mailbox. The answer to the caller stays the same."""
-        bucket = f"mail:{_hash(email)[:32]}"
-        return await self.store.hit(bucket, MAILS_PER_ADDRESS, HOUR) is None
+        return await self.store.hit(_mail_bucket(email), MAILS_PER_ADDRESS, HOUR) is None
 
     async def _send(self, to: str, subject: str, text: str) -> None:
         assert self.mailer is not None
@@ -379,6 +385,10 @@ class Accounts:
             # The lock also keeps two requests from both creating the last allowed key.
             if not await self.store.lock_account(tx, user.id):
                 raise AccountError(401, NO_ACCOUNT_MESSAGE)
+            # Looked up again under the lock: whoever was signed out by a password reset that
+            # has just happened must not leave a key behind.
+            if not await tx.one("SELECT 1 FROM sessions WHERE token_hash = ?", (user.session,)):
+                raise AccountError(401, SIGNED_OUT)
             if await self._active_keys(tx, user.id) >= plan.api_keys:
                 keys = "key" if plan.api_keys == 1 else "keys"
                 raise AccountError(

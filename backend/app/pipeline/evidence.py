@@ -36,7 +36,8 @@ async def find_sources(
     for e in failures:
         log.warning("search query failed: %r", e)
         mark_degraded()
-    return collect_sources(
+    return await asyncio.to_thread(  # reading long pages must not hold up other checks
+        collect_sources,
         [o for o in outcomes if not isinstance(o, BaseException)],
         max_per_domain=s.max_sources_per_domain,
         max_total=max_total or s.max_sources_per_claim,
@@ -61,7 +62,8 @@ async def find_news_sources(queries: list[str], deps: "Deps", *, claim: str) -> 
     for e in failures:
         log.warning("news query failed: %r", e)
         mark_degraded()
-    return collect_sources(
+    return await asyncio.to_thread(
+        collect_sources,
         [o for o in outcomes if not isinstance(o, BaseException)],
         max_per_domain=s.max_sources_per_domain,
         max_total=s.max_sources_per_claim,

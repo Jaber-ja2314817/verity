@@ -3,6 +3,7 @@
 import asyncio
 import smtplib
 import ssl
+from concurrent.futures import ThreadPoolExecutor
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from typing import Protocol
@@ -10,6 +11,7 @@ from typing import Protocol
 from .config import Settings
 
 SMTP_TIMEOUT_S = 10
+MAX_AT_ONCE = 8  # emails being sent; more wait for their turn
 
 
 class MailError(RuntimeError):
@@ -25,6 +27,9 @@ class Mailer(Protocol):
 class SmtpMailer:
     def __init__(self, s: Settings):
         self.s = s
+        # Threads of its own: a mail server that does not answer keeps one busy for seconds, and
+        # the shared ones also do the SQLite queries of every page.
+        self.threads = ThreadPoolExecutor(MAX_AT_ONCE, thread_name_prefix="smtp")
 
     async def send(self, to: str, subject: str, text: str) -> None:
         message = EmailMessage()
@@ -35,7 +40,8 @@ class SmtpMailer:
         message["Message-ID"] = make_msgid(domain=self.s.email_from.rpartition("@")[2].strip("> "))
         message.set_content(text)
         try:
-            await asyncio.to_thread(self._deliver, message)
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(self.threads, self._deliver, message)
         except (OSError, smtplib.SMTPException) as e:  # OSError covers timeouts and TLS
             # The class only: an SMTP error text can contain the recipient's address.
             raise MailError(type(e).__name__) from None

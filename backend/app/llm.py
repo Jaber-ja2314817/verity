@@ -16,7 +16,7 @@ from openai import (
 from pydantic import BaseModel, ValidationError
 
 from .config import StructuredMode
-from .jsonutil import extract_json, inline_refs, strip_think
+from .jsonutil import extract_json, inline_refs, strip_think, whole_text
 from .trace import Trace
 
 T = TypeVar("T", bound=BaseModel)
@@ -63,12 +63,12 @@ def _load(raw: Any) -> Any:
     """JSON text -> Python value. Tolerates prose around it and JSON encoded twice."""
     for _ in range(3):
         if not isinstance(raw, str):
-            return raw
+            break
         try:
             raw = json.loads(raw)
         except ValueError:
             raw = json.loads(extract_json(raw))
-    return raw
+    return whole_text(raw)
 
 
 def parse_output[M: BaseModel](raw: Any, schema: type[M]) -> M:
@@ -151,6 +151,8 @@ def _parse_message[M: BaseModel](msg: Any, schema: type[M]) -> M:
             return parse_output(raw, schema)
         except (ValidationError, ValueError, TypeError) as e:
             first_error = first_error or e
+        except RecursionError:  # thousands of open braces: a model that repeats itself
+            first_error = first_error or ValueError("the JSON is nested too deeply")
     assert first_error is not None
     raise first_error
 
@@ -174,7 +176,7 @@ def _repair_turn(msg: Any, error: Exception, mode: StructuredMode) -> list[dict]
         try:
             json.loads(args)
             valid_json = True
-        except ValueError:
+        except (ValueError, RecursionError):
             valid_json = False
         if valid_json and len(args) <= ECHO_MAX_CHARS and getattr(call, "id", None):
             assistant = {

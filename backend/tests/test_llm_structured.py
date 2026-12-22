@@ -349,3 +349,19 @@ def test_sdk_client_does_not_retry_itself():
     llm = LLM("https://api.example/v1/", "k")
     assert llm.client.max_retries == 0
     assert llm.client.timeout.connect == 10.0
+
+
+async def test_half_an_emoji_in_a_reply_is_dropped():
+    """Models cut emoji in two; such text could not be stored."""
+    bad = json.dumps(VALID | {"explanation": "It is \ud83d true."})
+    for reply_ in (tool_reply(bad), text_reply(bad)):
+        v = await call(FakeOpenAI(reply_), Trace())
+        assert v.explanation == "It is  true."
+
+
+async def test_endlessly_nested_json_is_a_bad_reply_and_is_asked_again():
+    deep = '{"a":' * 100_000
+    for reply_ in (tool_reply(deep), text_reply(deep)):
+        client = FakeOpenAI(reply_, tool_reply(VALID))
+        assert (await call(client, Trace())).label == "TRUE"
+        assert len(client.requests) == 2

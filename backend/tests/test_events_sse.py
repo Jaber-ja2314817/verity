@@ -2,6 +2,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+from conftest import put_check
 from fastapi.testclient import TestClient
 
 from app import main
@@ -43,7 +44,7 @@ def test_event_bus_keeps_bounded_history():
 def test_sse_replays_earlier_events_then_streams_live(tmp_path, fake_llm, fake_search):
     app, store, bus = make_app(tmp_path, fake_llm, fake_search)
     with TestClient(app) as client:
-        client.portal.call(store.save_check, _record("running"))
+        client.portal.call(put_check, store, _record("running"))
         bus.emit("abc123", "ingest_done", chars=10)
         bus.emit("abc123", "model_call", step="extract_claims")
         original = bus.subscribe
@@ -63,7 +64,7 @@ def test_sse_sends_ping_events_while_idle(tmp_path, fake_llm, fake_search, monke
     monkeypatch.setattr(main, "KEEP_ALIVE_SECONDS", 0.01)
     app, store, bus = make_app(tmp_path, fake_llm, fake_search)
     with TestClient(app) as client:
-        client.portal.call(store.save_check, _record("running"))
+        client.portal.call(put_check, store, _record("running"))
         original = bus.subscribe
 
         def subscribe_then_finish_later(check_id):
@@ -99,7 +100,7 @@ def test_crashed_run_check_finishes_record_with_error(tmp_path, fake_llm, fake_s
 def test_startup_fails_checks_left_running_by_previous_process(tmp_path, fake_llm, fake_search):
     store = Store(tmp_path)
     app, _, _ = make_app(tmp_path, fake_llm, fake_search, store=store)
-    asyncio.run(store.save_check(_record("running")))
+    asyncio.run(put_check(store, _record("running")))
     with TestClient(app) as client:
         record = client.get("/api/checks/abc123").json()
     store.close()
@@ -168,3 +169,29 @@ async def test_looking_after_checks_survives_a_database_that_is_away(monkeypatch
     await asyncio.sleep(0.02)
     assert len(calls) == seen  # an idle site leaves the database alone
     task.cancel()
+
+
+def test_events_of_a_check_that_another_server_runs(tmp_path, fake_llm, fake_search, monkeypatch):
+    """Its events never arrive here, so what it has saved is shown, and the stream ends."""
+    monkeypatch.setattr(main, "KEEP_ALIVE_SECONDS", 0.05)
+    app, store, _ = make_app(tmp_path, fake_llm, fake_search)
+    with TestClient(app) as client:
+        client.portal.call(put_check, store, _record("running"))
+        real, looks = store.get_check, []
+
+        async def get_check(check_id):
+            looks.append(check_id)
+            if len(looks) == 4:
+                await store.save_check(_record("running", language="en"))
+            if len(looks) == 6:
+                await store.save_check(_record("done", language="en", totals={"model_calls": 4}))
+            return await real(check_id)
+
+        monkeypatch.setattr(store, "get_check", get_check)
+        events = _read_events(client, "abc123")
+        assert app.state.checks_open  # it is looked after, in case that server is gone
+    store.close()
+    types = [e["type"] for e in events]
+    assert types == ["snapshot", "ping", "record", "ping", "record", "done"]
+    assert events[2]["record"]["language"] == "en" and events[2]["record"]["status"] == "running"
+    assert events[4]["record"]["status"] == "done" and events[5]["totals"] == {"model_calls": 4}

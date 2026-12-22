@@ -2,6 +2,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .jsonutil import whole_text
+
 Label = Literal["TRUE", "FALSE", "MISLEADING", "UNVERIFIED"]
 Stance = Literal["supports", "refutes", "mixed", "irrelevant"]
 Intent = Literal["neutral", "support", "refute"]
@@ -149,8 +151,8 @@ MAX_URL_CHARS = 2000
 
 def validate_check_request(req: CheckRequest, max_input_chars: int) -> CheckRequest:
     """Check a request and return a trimmed copy. Raises ValueError with a user-facing message."""
-    text = (req.text or "").strip()
-    url = (req.url or "").strip()
+    text = whole_text(req.text or "").strip()
+    url = whole_text(req.url or "").strip()
     if bool(text) == bool(url):
         raise ValueError("Send either text or a URL, not both and not neither.")
     if text:
@@ -159,6 +161,8 @@ def validate_check_request(req: CheckRequest, max_input_chars: int) -> CheckRequ
         if len(text) > max_input_chars:
             raise ValueError(f"Text is too long (maximum {max_input_chars} characters).")
         return CheckRequest(text=text, mode=req.mode, fresh=req.fresh)
+    scheme, _, rest = url.partition("://")
+    url = f"{scheme.lower()}://{rest}"  # phones like to write "Https://"
     if not url.startswith(("http://", "https://")):
         raise ValueError("URL must start with http:// or https://.")
     if len(url) > MAX_URL_CHARS:

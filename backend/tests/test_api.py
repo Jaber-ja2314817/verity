@@ -2,6 +2,7 @@ import asyncio
 import json
 
 import pytest
+from conftest import put_check
 from fastapi.testclient import TestClient
 
 from app.config import Settings
@@ -204,7 +205,7 @@ def _record(status: str, **kw) -> CheckRecord:
 
 def test_sse_finished_check_sends_snapshot_then_done(env):
     client, _, store, _ = env
-    client.portal.call(store.save_check, _record("done", totals={"model_calls": 4}))
+    client.portal.call(put_check, store, _record("done", totals={"model_calls": 4}))
     events = _read_events(client, "abc123")
     assert [e["type"] for e in events] == ["snapshot", "done"]
     assert events[0]["record"]["id"] == "abc123"
@@ -213,7 +214,7 @@ def test_sse_finished_check_sends_snapshot_then_done(env):
 
 def test_sse_failed_check_sends_error(env):
     client, _, store, _ = env
-    client.portal.call(store.save_check, _record("error", error="Something went wrong."))
+    client.portal.call(put_check, store, _record("error", error="Something went wrong."))
     events = _read_events(client, "abc123")
     assert events[-1] == {"type": "error", "message": "Something went wrong."}
 
@@ -234,7 +235,7 @@ def test_sse_running_check_streams_live_events(tmp_path, fake_llm, fake_search):
         run_check=run_check,
     )
     with TestClient(app) as client:
-        client.portal.call(store.save_check, _record("running"))
+        client.portal.call(put_check, store, _record("running"))
         original_subscribe = bus.subscribe
         tasks = []
 
@@ -338,3 +339,11 @@ def test_app_starts_with_the_real_clients(tmp_path):
     production. Starting makes no network calls."""
     with TestClient(create_app(make_settings(tmp_path))) as client:
         assert client.get("/api/health").json()["ok"] is True
+
+
+def test_half_an_emoji_is_dropped_and_the_check_runs(env):
+    client, _, _, _ = env
+    body = json.dumps({"text": GOOD_TEXT + " \ud83d"})
+    r = client.post("/api/checks", content=body, headers={"Content-Type": "application/json"})
+    assert r.status_code == 202
+    assert client.get(f"/api/checks/{r.json()['id']}").json()["input"] == GOOD_TEXT

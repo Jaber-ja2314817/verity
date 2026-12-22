@@ -4,6 +4,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from conftest import put_check
 
 from app.apikeys import ApiKey, hash_key
 from app.db import PgDb, Schema
@@ -69,7 +70,7 @@ async def counts(store: Store, owner="key:k1") -> tuple[int, int, int]:
 # ---- checks
 async def test_check_roundtrip_and_upsert(store):
     cid = new_id()
-    assert await store.save_check(record(cid)) is True
+    await put_check(store, record(cid))
     assert (await store.get_check(cid)) == record(cid)
     assert await store.save_check(record(cid, "running")) is True
     assert (await store.get_check(cid)).status == "running"
@@ -79,11 +80,22 @@ async def test_check_roundtrip_and_upsert(store):
 
 
 async def test_a_finished_check_never_changes_again(store):
-    await store.save_check(record("a", "running"))
+    await put_check(store, record("a", "running"))
     assert await store.save_check(record("a", "error", error="interrupted")) is True
     assert await store.save_check(record("a", "running")) is False
     assert await store.save_check(record("a", "done")) is False
     assert (await store.get_check("a")).error == "interrupted"
+
+
+async def test_a_deleted_check_does_not_come_back(store):
+    """Its server may have been asleep while the account, and with it the check, was deleted."""
+    rec = record("a", input="private")
+    await store.admit(rec, quota(), want=3)
+    await store.db.run("DELETE FROM checks")
+    for status in ("running", "done"):
+        rec.status = status
+        assert await store.save_check(rec) is False
+    assert await store.get_check("a") is None
 
 
 async def test_record_stored_before_input_field_still_loads(store):
@@ -101,6 +113,7 @@ async def test_record_stored_before_input_field_still_loads(store):
 async def test_save_check_serializes_at_call_time(tmp_path):
     store = Store(tmp_path)
     for final in ("running", "done"):
+        await put_check(store, record(final))
         rec = record(final, final)
         pending = asyncio.create_task(store.save_check(rec))
         await asyncio.sleep(0)  # the save has started and now waits for its worker thread
@@ -112,6 +125,7 @@ async def test_save_check_serializes_at_call_time(tmp_path):
 
 async def test_concurrent_saves_keep_call_order(tmp_path):
     store = Store(tmp_path)
+    await put_check(store, record("r1"))
     recs = [record("r1", status) for status in ("queued", "running", "done")]
     await asyncio.gather(*(store.save_check(r) for r in recs))
     assert (await store.get_check("r1")).status == "done"
@@ -120,7 +134,7 @@ async def test_concurrent_saves_keep_call_order(tmp_path):
 
 async def test_fail_unfinished_marks_only_open_checks(store):
     for cid, status in [("a", "queued"), ("b", "running"), ("c", "done"), ("d", "error")]:
-        await store.save_check(record(cid, status))
+        await put_check(store, record(cid, status))
     assert await store.has_unfinished()
     assert sorted(await store.fail_unfinished()) == ["a", "b"]
     assert await store.fail_unfinished() == [] and not await store.has_unfinished()
@@ -130,9 +144,9 @@ async def test_fail_unfinished_marks_only_open_checks(store):
 
 
 async def test_fail_checks_marks_only_the_given_open_checks(store):
-    await store.save_check(record("a", "running"))
-    await store.save_check(record("b", "running"))
-    await store.save_check(record("c", "done"))
+    await put_check(store, record("a", "running"))
+    await put_check(store, record("b", "running"))
+    await put_check(store, record("c", "done"))
     assert await store.fail_checks(["a", "c", "missing"], "restarted") == ["a"]
     assert (await store.get_check("a")).status == "error"
     assert (await store.get_check("b")).status == "running"
@@ -155,8 +169,8 @@ async def test_only_checks_whose_server_went_silent_are_failed(store):
 async def test_a_check_from_before_servers_reported_is_judged_by_its_age(store):
     old, young = record("old", "running"), record("young", "running")
     young.created_at = (NOW - timedelta(seconds=299)).isoformat()
-    await store.save_check(old)
-    await store.save_check(young)
+    await put_check(store, old)
+    await put_check(store, young)
     assert await store.fail_unfinished(300) == ["old"]
 
 
@@ -204,6 +218,18 @@ async def test_the_last_claims_of_the_month_limit_the_check(store):
     assert used.value.retry_after == 9 * 86400 + 12 * 3600
     store.now = lambda: datetime(2027, 1, 1, tzinfo=UTC)  # a new month starts at 0
     await store.admit(record("c"), quota(claims=4), want=3)
+
+
+async def test_a_dead_check_does_not_hold_claims(store):
+    """Its server is gone, and no other server may have noticed yet."""
+    await store.admit(record("dead"), quota(claims=3), want=3)
+    with pytest.raises(Refused, match="still running hold"):
+        await store.admit(record("a"), quota(claims=3), want=3)
+    store.now = lambda: NOW + timedelta(seconds=310)
+    last = record("a")
+    await store.admit(last, quota(claims=3), want=3)
+    assert last.claim_limit == 3 and await counts(store) == (2, 2, 3)
+    assert (await store.get_check("dead")).error == INTERRUPTED_MESSAGE
 
 
 async def test_no_monthly_limit_still_counts(store):
@@ -392,7 +418,7 @@ async def test_a_failed_transaction_leaves_nothing(store):
             )
             raise RuntimeError("boom")
     assert await store.usage("x", "y") == 0
-    await store.save_check(record("still-works"))
+    await put_check(store, record("still-works"))
 
 
 async def test_a_failed_clean_up_does_not_fail_the_check(store, monkeypatch):
@@ -403,6 +429,31 @@ async def test_a_failed_clean_up_does_not_fail_the_check(store, monkeypatch):
     monkeypatch.setattr(store, "sweep", broken)
     await store.admit(record("a"), quota(), want=3)
     assert await store.get_check("a") is not None
+
+
+async def test_a_cache_the_database_cannot_serve_is_an_empty_cache(store, monkeypatch, caplog):
+    """The check has other work that is already paid for."""
+    await store.cache_put("k", {"a": 1})
+    await store.result_put("k", "1", 1)
+    assert await store.cache_get("k", 1) == {"a": 1} and await store.result_get("k") == "1"
+
+    async def away(*_):
+        raise ConnectionError("away")
+
+    monkeypatch.setattr(store.db, "run", away)
+    monkeypatch.setattr(store.db, "one", away)
+    await store.cache_put("k", {"a": 2}, prune_hours=1)
+    await store.result_put("k", "2", 1)
+    assert await store.cache_get("k", 1) is None and await store.result_get("k") is None
+    assert caplog.text.count("could not") == 4
+
+
+async def test_an_attempt_can_be_taken_back(store):
+    assert [await store.hit("b", 2, 60) for _ in range(2)] == [None, None]
+    await store.take_back_hit("b")
+    await store.take_back_hit("unknown")
+    assert await store.hit("b", 2, 60) is None
+    assert await store.hit("b", 2, 60) is not None
 
 
 async def test_a_nul_character_is_no_server_error(store):
@@ -417,7 +468,7 @@ async def test_cancelled_calls_do_not_break_the_store(store):
         await asyncio.sleep(i * 0.0005)  # cancel at a different point each time
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-    await store.save_check(record("after"))
+    await put_check(store, record("after"))
     assert await store.get_check("after") is not None
     saved = await store.db.one("SELECT COUNT(*) FROM checks WHERE owner IS NOT NULL")
     assert await counts(store) == (saved[0], saved[0], 3 * saved[0])  # all or nothing
@@ -479,7 +530,7 @@ async def test_a_postgres_database_from_an_older_version_is_upgraded(pg_url):
 async def test_many_instances_can_start_on_an_empty_postgres_at_once(pg_url):
     stores = [PgStore(pg_url) for _ in range(6)]
     await asyncio.gather(*(s.init() for s in stores))
-    await stores[0].save_check(record("a"))
+    await put_check(stores[0], record("a"))
     assert await stores[5].get_check("a") is not None
     await asyncio.gather(*(s.aclose() for s in stores))
 

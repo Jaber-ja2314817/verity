@@ -5,6 +5,18 @@ THINK_RE = re.compile(r"<think>.*?</think>", re.S | re.I)
 TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
 
 
+def whole_text[T](value: T) -> T:
+    """The same text or JSON value without lone surrogates: halves of an emoji that something cut
+    in two. JSON can carry them, but they are not valid UTF-8, so storing them would fail."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "ignore").decode("utf-8")  # type: ignore[return-value]
+    if isinstance(value, dict):
+        return {k: whole_text(v) for k, v in value.items()}  # type: ignore[return-value]
+    if isinstance(value, list):
+        return [whole_text(v) for v in value]  # type: ignore[return-value]
+    return value
+
+
 def strip_think(text: str | None) -> str:
     """Remove <think>…</think> blocks that Nemotron reasoning models may emit.
 

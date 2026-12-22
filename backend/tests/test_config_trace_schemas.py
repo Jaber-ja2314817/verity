@@ -197,3 +197,16 @@ def test_bad_requests_rejected(req):
 def test_good_requests_trimmed():
     assert validate_check_request(CheckRequest(text="  " + "a" * 30 + " "), 100).text == "a" * 30
     assert validate_check_request(CheckRequest(url=" https://x.com "), 100).url == "https://x.com"
+
+
+def test_requests_are_cleaned():
+    """Phones start a line with a capital letter, and programs cut emoji in two."""
+    url = validate_check_request(CheckRequest(url="Https://X.com/A\ud83d"), 100).url
+    assert url == "https://X.com/A"
+    text = validate_check_request(CheckRequest(text="\ud83d" + "a" * 30), 100).text
+    assert text == "a" * 30
+    with pytest.raises(ValueError, match="too short"):
+        validate_check_request(CheckRequest(text="short" + "\ud83d" * 30), 100)
+    for url in ("example.com/page", "ftp://x.com", "://x"):
+        with pytest.raises(ValueError, match="http:// or https://"):
+            validate_check_request(CheckRequest(url=url), 100)

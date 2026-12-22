@@ -79,6 +79,14 @@ async def test_search_params_and_defensive_reads(store):
     assert results[2]["published_date"] == "2024-10-14"
 
 
+async def test_half_an_emoji_in_a_result_is_dropped(store):
+    """Search engines cut snippets anywhere; such text could not be stored."""
+    page = {"url": "https://a.com", "title": "T\ud83d", "content": "c\ud83d"}
+    page["raw_content"] = "p\ude00"
+    [result] = await make(store, FakeTavily({"results": [page]})).search_web("q")
+    assert (result["title"], result["content"], result["raw_content"]) == ("T", "c", "p")
+
+
 async def test_published_date_falls_back_to_labelled_page_date(store):
     page = {"url": "https://a.com", "raw_content": "# T\nUpdated: 2 May 2024\nIn 1999 it rained."}
     client = FakeTavily({"results": [page, {"url": "https://b.com", "raw_content": "In 1999."}]})

@@ -9,7 +9,8 @@ import json
 import logging
 import math
 import secrets
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from .usage import (
     CLAIMS_HELD_MESSAGE,
     CLAIMS_HELD_RETRY_S,
     NO_ACCOUNT_MESSAGE,
+    ClaimsHeld,
     Quota,
     Refused,
     account_of,
@@ -60,6 +62,16 @@ def new_id() -> str:
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+@contextmanager
+def _optional(what: str) -> Iterator[None]:
+    """For caches and clean-ups. When the database is away for a moment, the work is done again
+    or its result is not kept; a check must not fail for that."""
+    try:
+        yield
+    except Exception:  # noqa: BLE001 - whatever the database driver raises
+        log.warning("could not %s", what, exc_info=True)
 
 
 def key_from_row(row) -> ApiKey:
@@ -104,6 +116,19 @@ class Store:
         transaction. Raises Refused, with nothing counted, when a limit is reached. Reserves up
         to `want` claims, fewer when the month's allowance has fewer left, and notes the number
         on the record as `claim_limit`."""
+        try:
+            await self._admit(record, quota, want)
+        except ClaimsHeld:
+            # A check that died with its server holds claims it will never use.
+            if not await self.fail_unfinished(STALE_AFTER_S):
+                raise
+            await self._admit(record, quota, want)
+        self._admissions += 1
+        if self._admissions % SWEEP_EVERY == 0:
+            with _optional("delete expired rows"):  # the check is admitted; try again next time
+                await self.sweep()
+
+    async def _admit(self, record: CheckRecord, quota: Quota, want: int) -> None:
         now = self.now()
         async with self.db.tx() as tx:
             account = account_of(quota.owner)
@@ -125,7 +150,7 @@ class Store:
                     break
             if not reserved:
                 if await self.claims_held(quota.owner, month, tx):
-                    raise Refused(CLAIMS_HELD_MESSAGE, CLAIMS_HELD_RETRY_S)
+                    raise ClaimsHeld(CLAIMS_HELD_MESSAGE, CLAIMS_HELD_RETRY_S)
                 message = quota.claims_message.format(cap=quota.monthly_claims)
                 raise Refused(message, seconds_until_next_month(now))
             record.claim_limit = reserved
@@ -135,12 +160,6 @@ class Store:
                 (record.id, record.created_at, record.status, record.model_dump_json(),
                  quota.owner, month, reserved, now.isoformat()),
             )  # fmt: skip
-        self._admissions += 1
-        if self._admissions % SWEEP_EVERY == 0:
-            try:
-                await self.sweep()
-            except Exception:  # noqa: BLE001 - the check is admitted; the next sweep cleans up
-                log.warning("could not delete expired rows", exc_info=True)
 
     async def lock_account(self, tx: Tx, user_id: str) -> bool:
         """Lock an account until the transaction ends, so it cannot be deleted meanwhile. False:
@@ -158,8 +177,9 @@ class Store:
         return int(row[0]) if row else 0
 
     async def save_check(self, record: CheckRecord) -> bool:
-        """Save a check's progress or result. A finished check never changes again: False means
-        it had already finished (for example, failed as interrupted) and nothing was saved.
+        """Save the progress or the result of an admitted check. False means that nothing was
+        saved: it had already finished (for example, failed as interrupted), and a finished check
+        never changes again, or it was deleted with its account.
         Finishing also settles its claims: what it reserved and did not use is given back."""
         if record.status in FINISHED:
             record.claims_counted = countable_claims(record)
@@ -167,13 +187,8 @@ class Store:
             raw = record.model_dump_json()
             async with self.db.tx() as tx:
                 return await self._finish(tx, record, raw)
-        changed = await self.db.run(
-            "INSERT INTO checks (id, created_at, status, record_json) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT (id) DO UPDATE SET status = excluded.status, "
-            f"record_json = excluded.record_json WHERE checks.{OPEN}",
-            (record.id, record.created_at, record.status, record.model_dump_json()),
-        )
-        return changed == 1
+        sql = f"UPDATE checks SET status = ?, record_json = ? WHERE id = ? AND {OPEN}"
+        return await self.db.run(sql, (record.status, record.model_dump_json(), record.id)) == 1
 
     async def _finish(self, tx: Tx, record: CheckRecord, raw: str) -> bool:
         counted = record.claims_counted or 0
@@ -182,15 +197,10 @@ class Store:
             f"WHERE id = ? AND {OPEN} RETURNING owner, month, claims_reserved",
             (record.status, raw, counted, record.id),
         )
-        if row is None:  # already finished, or never admitted (tests and tools)
-            inserted = await tx.run(
-                "INSERT INTO checks (id, created_at, status, record_json, claims_counted) "
-                "VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
-                (record.id, record.created_at, record.status, raw, counted),
-            )
-            return inserted == 1
+        if row is None:
+            return False
         owner, month, reserved = row
-        if owner is None:
+        if owner is None:  # from before checks had an owner
             return True
         if reserved > counted:
             await self._subtract(tx, claims_scope(owner), month, reserved - counted)
@@ -260,44 +270,51 @@ class Store:
     # ---- search cache ----
     async def cache_get(self, key: str, max_age_hours: float) -> object | None:
         cutoff = (self.now() - timedelta(hours=max_age_hours)).isoformat()
-        row = await self.db.one(
-            "SELECT response_json FROM search_cache WHERE key = ? AND created_at >= ?",
-            (key, cutoff),
-        )
+        row = None
+        with _optional("read the search cache"):
+            row = await self.db.one(
+                "SELECT response_json FROM search_cache WHERE key = ? AND created_at >= ?",
+                (key, cutoff),
+            )
         return json.loads(row[0]) if row else None
 
     async def cache_put(self, key: str, response: object, prune_hours: float | None = None) -> None:
         """Store a response. With prune_hours, also delete entries older than that, so the
         cache (up to ~250 KB of page text per query) does not grow without bound."""
         now = self.now()
-        if prune_hours is not None:
-            cutoff = (now - timedelta(hours=prune_hours)).isoformat()
-            await self.db.run("DELETE FROM search_cache WHERE created_at < ?", (cutoff,))
-        await self.db.run(
-            "INSERT INTO search_cache (key, created_at, response_json) VALUES (?, ?, ?) "
-            "ON CONFLICT (key) DO UPDATE SET created_at = excluded.created_at, "
-            "response_json = excluded.response_json",
-            (key, now.isoformat(), json.dumps(response)),
-        )
+        with _optional("write the search cache"):
+            if prune_hours is not None:
+                cutoff = (now - timedelta(hours=prune_hours)).isoformat()
+                await self.db.run("DELETE FROM search_cache WHERE created_at < ?", (cutoff,))
+            await self.db.run(
+                "INSERT INTO search_cache (key, created_at, response_json) VALUES (?, ?, ?) "
+                "ON CONFLICT (key) DO UPDATE SET created_at = excluded.created_at, "
+                "response_json = excluded.response_json",
+                (key, now.isoformat(), json.dumps(response)),
+            )
 
     # ---- result cache (finished claims and claim extractions; each entry has its own expiry) ----
     async def result_get(self, key: str) -> str | None:
-        row = await self.db.one(
-            "SELECT value_json FROM result_cache WHERE key = ? AND expires_at > ?",
-            (key, self.now().isoformat()),
-        )
+        row = None
+        with _optional("read the result cache"):
+            row = await self.db.one(
+                "SELECT value_json FROM result_cache WHERE key = ? AND expires_at > ?",
+                (key, self.now().isoformat()),
+            )
         return row[0] if row else None
 
     async def result_put(self, key: str, value_json: str, ttl_hours: float) -> None:
         now = self.now()
-        await self.db.run("DELETE FROM result_cache WHERE expires_at <= ?", (now.isoformat(),))
-        await self.db.run(
-            "INSERT INTO result_cache (key, created_at, expires_at, value_json) "
-            "VALUES (?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET "
-            "created_at = excluded.created_at, expires_at = excluded.expires_at, "
-            "value_json = excluded.value_json",
-            (key, now.isoformat(), (now + timedelta(hours=ttl_hours)).isoformat(), value_json),
-        )
+        expires = now + timedelta(hours=ttl_hours)
+        with _optional("write the result cache"):
+            await self.db.run("DELETE FROM result_cache WHERE expires_at <= ?", (now.isoformat(),))
+            await self.db.run(
+                "INSERT INTO result_cache (key, created_at, expires_at, value_json) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET "
+                "created_at = excluded.created_at, expires_at = excluded.expires_at, "
+                "value_json = excluded.value_json",
+                (key, now.isoformat(), expires.isoformat(), value_json),
+            )
 
     # ---- usage counters ----
     async def usage(self, scope: str, period: str) -> int:
@@ -339,6 +356,18 @@ class Store:
         """Count one attempt. None: allowed. Otherwise the seconds to wait; not counted."""
         async with self.db.tx() as tx:
             return await self._hit(tx, bucket, limit, window_s, self.now())
+
+    async def take_back_hit(self, bucket: str) -> None:
+        """Forget the last attempt, because it failed through no fault of the visitor."""
+        async with self.db.tx() as tx:
+            row = await tx.one(
+                "UPDATE rate_windows SET bucket = bucket WHERE bucket = ? RETURNING hits_json",
+                (bucket,),
+            )
+            if row:
+                hits = json.dumps(json.loads(row[0])[:-1])
+                sql = "UPDATE rate_windows SET hits_json = ? WHERE bucket = ?"
+                await tx.run(sql, (hits, bucket))
 
     async def clear_hits(self, bucket: str) -> None:
         """Forget a bucket's attempts, e.g. after a successful sign-in."""

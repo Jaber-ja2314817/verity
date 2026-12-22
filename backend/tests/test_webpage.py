@@ -327,6 +327,19 @@ async def test_redirects_are_followed_without_cookies():
     assert all("cookie" not in h for _, h in news.requests + other.requests)
 
 
+async def test_a_redirect_may_have_letters_that_are_not_ascii():
+    """Not allowed, but servers send it."""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.raw_path.decode())
+        location = [(b"Location", "/über?q=ß".encode())]
+        return httpx.Response(302, headers=location) if len(seen) == 1 else page()
+
+    assert await fake_net(handler).text("https://news.test/a") == SENTENCE
+    assert seen == ["/a", "/%C3%BCber?q=%C3%9F"]
+
+
 async def test_redirect_loop_stops_after_three_redirects():
     seen: list[str] = []
 
@@ -505,6 +518,12 @@ async def test_charset_of_the_page_is_used_except_slow_codecs():
     started = time.monotonic()
     await read(response(headers={"Content-Type": "text/html; charset=punycode"}, body=big))
     assert time.monotonic() - started < 5
+
+
+async def test_a_page_never_holds_half_a_character():
+    body = f"<p>{SENTENCE} +2D0-</p>".encode()  # half an emoji in UTF-7
+    text = await read(response(headers={"Content-Type": "text/html; charset=utf-7"}, body=body))
+    assert text.startswith(SENTENCE) and text.encode()
 
 
 def test_html_to_text_keeps_article_paragraphs_only():

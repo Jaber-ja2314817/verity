@@ -5,6 +5,7 @@ from collections import defaultdict
 import pytest
 from pydantic import BaseModel
 
+from app.schemas import CheckRecord
 from app.store import PgStore, Store
 from app.trace import Trace
 
@@ -66,6 +67,14 @@ class FakeSearch:
 
 def raw_result(url: str, content: str, score: float = 0.5, title: str = "T") -> dict:
     return {"url": url, "title": title, "content": content, "favicon": None, "score": score}
+
+
+async def put_check(store: Store, record: CheckRecord) -> None:
+    """A check without an owner or limits, as if it had been admitted."""
+    await store.db.run(
+        "INSERT INTO checks (id, created_at, status, record_json) VALUES (?, ?, ?, ?)",
+        (record.id, record.created_at, record.status, record.model_dump_json()),
+    )
 
 
 @pytest.fixture

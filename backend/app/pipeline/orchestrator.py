@@ -43,6 +43,7 @@ TIMEOUT_MESSAGE = "The check took too long. Try a shorter text."
 GENERIC_MESSAGE = "Something went wrong while checking. Please try again."
 SEARCH_DOWN_MESSAGE = "Web search is not responding right now. Please try again in a minute."
 CLAIM_FAILED = "Checking failed for this claim."
+SAVE_RETRY_DELAY_S = 1.0
 NO_SOURCES = "No sources found."
 NO_USABLE_EVIDENCE = "Sources found but none directly addressed the claim."
 
@@ -112,7 +113,7 @@ async def run_check(check_id: str, req: CheckRequest, deps: Deps) -> None:
         record.totals = trace.totals() | {"duration_s": round(time.perf_counter() - started, 1)}
         record.status = "error" if error else "done"
         record.error = error
-        if not await deps.store.save_check(record):
+        if not await _save_result(record, deps):
             await _given_up(check_id, deps)
             return
         if error:
@@ -122,10 +123,32 @@ async def run_check(check_id: str, req: CheckRequest, deps: Deps) -> None:
         log.info("check_id=%s finished status=%s", check_id, record.status)
 
 
+async def _save_progress(record: CheckRecord, deps: Deps) -> None:
+    """The claims so far, for whoever opens the check meanwhile. Only the last save counts, so a
+    database that is away for a moment does not cost a claim that is already paid for."""
+    try:
+        await deps.store.save_check(record)
+    except Exception:  # noqa: BLE001 - whatever the database driver raises
+        log.warning("check_id=%s: progress not saved", record.id, exc_info=True)
+
+
+async def _save_result(record: CheckRecord, deps: Deps) -> bool:
+    try:
+        return await deps.store.save_check(record)
+    except Exception:  # noqa: BLE001 - one lost connection must not lose the whole check
+        log.warning("check_id=%s: result not saved, trying again", record.id, exc_info=True)
+        await asyncio.sleep(SAVE_RETRY_DELAY_S)
+        return await deps.store.save_check(record)
+
+
 async def _given_up(check_id: str, deps: Deps) -> None:
-    """Another instance took this check for dead, stored it as failed and gave its claims back.
-    The visitor must hear what the stored record says."""
+    """The stored check had already ended. Another instance took this one for dead, stored it as
+    failed and gave its claims back; or the first attempt to save the result did arrive. The
+    visitor must hear what the stored record says."""
     stored = await deps.store.get_check(check_id)
+    if stored and stored.status == "done":
+        deps.events.emit(check_id, "done", totals=stored.totals)
+        return
     log.warning("check_id=%s was already finished elsewhere", check_id)
     message = (stored and stored.error) or GENERIC_MESSAGE
     deps.events.emit(check_id, "error", message=message)
@@ -153,14 +176,14 @@ async def _run(record: CheckRecord, req: CheckRequest, deps: Deps, trace: Trace)
         skipped=len(skipped),
         language=extraction.language,
     )
-    await deps.store.save_check(record)
+    await _save_progress(record, deps)
     if not kept:
         return
 
     async def one(claim: ExtractedClaim) -> None:
         result = await _check_or_reuse(claim, extraction.language, req, deps, trace, emit)
         record.claims.append(result)
-        await deps.store.save_check(record)
+        await _save_progress(record, deps)
 
     outcomes = await asyncio.gather(*(one(c) for c in kept), return_exceptions=True)
     failures = [(c, o) for c, o in zip(kept, outcomes, strict=True) if isinstance(o, BaseException)]
@@ -180,7 +203,7 @@ async def _run(record: CheckRecord, req: CheckRequest, deps: Deps, trace: Trace)
         record.claims.append(result)
         _emit_done(result, emit)
     if failures:
-        await deps.store.save_check(record)
+        await _save_progress(record, deps)
 
 
 async def _find_claims(text: str, req: CheckRequest, deps: Deps, trace: Trace) -> ClaimExtraction:
@@ -206,9 +229,7 @@ async def _check_or_reuse(
         _emit_done(found, emit)
         return found
     day = deps.today()
-    result, recent, relative_date = await _check_claim(
-        claim, language, req.mode, deps, trace, emit
-    )
+    result, recent, relative_date = await _check_claim(claim, language, req.mode, deps, trace, emit)
     await reuse.put_claim(
         key, result, recent=recent, relative_date=relative_date, day=day, deps=deps
     )

@@ -56,6 +56,10 @@ class Refused(Exception):
         return {"Retry-After": str(self.retry_after)} if self.retry_after else {}
 
 
+class ClaimsHeld(Refused):
+    """The month's last claims are reserved by checks that are still running."""
+
+
 @dataclass(frozen=True)
 class RateRule:
     """At most `limit` checks in any `window_s` seconds."""

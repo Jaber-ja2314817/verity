@@ -297,6 +297,8 @@ def create_app(
         is private to its key, and to the account that owns the key."""
         state = request.app.state
         record = await state.store.get_check(check_id)
+        if record is not None and record.status not in TERMINAL:
+            state.checks_open = True  # another server runs it, or died with it: look after it
         if record is None or not record.api_key_id:
             return record
         user = await state.accounts.user_for(request.cookies.get(COOKIE))
@@ -390,7 +392,20 @@ def create_app(
                     try:
                         event = await asyncio.wait_for(queue.get(), KEEP_ALIVE_SECONDS)
                     except TimeoutError:
-                        yield _sse(PING)
+                        if check_id in state.active_ids:
+                            yield _sse(PING)
+                            continue
+                        # Another instance runs it: its events never arrive here, so look at
+                        # what it has saved.
+                        latest = await state.store.get_check(check_id)
+                        if latest is None:
+                            return
+                        changed, record = latest != record, latest
+                        yield _sse({"type": "record", "record": record.model_dump()}
+                                   if changed else PING)  # fmt: skip
+                        if record.status in TERMINAL:
+                            yield _sse(_final_event(record))
+                            return
                         continue
                     yield _sse(event)
                     if event.get("type") in TERMINAL:

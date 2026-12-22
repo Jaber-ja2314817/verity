@@ -1,7 +1,7 @@
 import pytest
 from pydantic import BaseModel
 
-from app.jsonutil import extract_json, inline_refs, strip_think
+from app.jsonutil import extract_json, inline_refs, strip_think, whole_text
 from app.schemas import ClaimExtraction, JuryResult
 
 
@@ -72,3 +72,9 @@ def test_extract_json_repairs_trailing_commas():
 
 def test_extract_json_ignores_top_level_arrays():
     assert extract_json('[1, 2] then {"a": 1}') == '{"a": 1}'
+
+
+def test_whole_text_drops_only_half_characters():
+    assert whole_text("a \ud83d b 😀 é") == "a  b 😀 é"
+    value = {"items": [{"quote": "\ude00 ok", "n": 1.5, "none": None}], "flag": True}
+    assert whole_text(value) == {"items": [{"quote": " ok", "n": 1.5, "none": None}], "flag": True}

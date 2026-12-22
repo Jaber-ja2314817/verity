@@ -16,7 +16,6 @@ them starts a fresh cache. Reused results carry the date they were checked (`cac
 
 import hashlib
 import json
-import logging
 import re
 import unicodedata
 from contextlib import suppress
@@ -34,9 +33,7 @@ from .ingest import PROMPTS_DIR
 if TYPE_CHECKING:
     from .orchestrator import Deps
 
-log = logging.getLogger(__name__)
-
-VERSION = 2  # raise it when a code change (not a prompt or a setting) changes results
+VERSION = 3  # raise it when a code change (not a prompt or a setting) changes results
 EXTRACTION_HOURS = 24
 QUOTE_MARKS = str.maketrans({"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'"})
 
@@ -152,9 +149,5 @@ async def put_claim(
 
 
 async def _put(key: str, value_json: str, hours: float, deps: "Deps") -> None:
-    if hours <= 0:
-        return
-    try:
+    if hours > 0:
         await deps.store.result_put(key, value_json, hours)
-    except Exception:  # noqa: BLE001 - the check itself succeeded; it is just not reusable
-        log.warning("could not cache a result", exc_info=True)

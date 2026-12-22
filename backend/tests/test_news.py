@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import time
 from collections.abc import Callable
@@ -242,6 +243,13 @@ async def test_results_that_are_not_web_links_are_dropped(tmp_path):
 
 
 # ---- the cache
+async def test_half_an_emoji_in_an_article_is_dropped(tmp_path):
+    article = GNEWS["articles"][1] | {"title": "Cut \ud83d", "description": "Text \ud83d here."}
+    news = gnews(tmp_path, client=news_api([], json.dumps({"articles": [article]})))
+    [result] = await news.search_news("q")
+    assert (result["title"], result["content"]) == ("Cut ", "Text  here.")
+
+
 async def test_news_search_is_cached(tmp_path):
     calls: list[httpx.Request] = []
     news = gnews(tmp_path, calls)
