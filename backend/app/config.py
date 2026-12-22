@@ -118,7 +118,9 @@ class Settings(BaseSettings):
     paddle_api_key: str = ""
     paddle_webhook_secret: str = ""
     paddle_client_token: str = ""  # public: the checkout page uses it
-    paddle_price_ids: dict[str, str] = {}  # plan id -> Paddle price id, as JSON
+    # Plan id -> Paddle price id, as JSON. After a price change give a list, the new one first:
+    # customers who pay an old price keep their plan.
+    paddle_price_ids: dict[str, list[str]] = {}
 
     # App (on Vercel only /tmp is writable, and it does not outlive the instance)
     data_dir: str = "/tmp/verity" if os.environ.get("VERCEL") else "./data"
@@ -128,6 +130,14 @@ class Settings(BaseSettings):
     @classmethod
     def _no_trailing_slash(cls, value: str) -> str:
         return value.strip().rstrip("/")
+
+    @field_validator("paddle_price_ids", mode="before")
+    @classmethod
+    def _one_price_or_several(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        lists = {k: v if isinstance(v, list) else [v] for k, v in value.items()}
+        return {k: [p for p in v if p] for k, v in lists.items()}
 
     @property
     def accounts_on(self) -> bool:
@@ -223,6 +233,11 @@ def billing_problems(s: Settings) -> list[str]:
     missing = [p for p in paid if not s.paddle_price_ids.get(p)]
     if missing:
         problems.append(f"PADDLE_PRICE_IDS has no price for: {', '.join(missing)}")
+    if unknown := sorted(set(s.paddle_price_ids) - set(paid)):
+        problems.append(f"PADDLE_PRICE_IDS names unknown plans: {', '.join(unknown)}")
+    prices = [p for ids in s.paddle_price_ids.values() for p in ids]
+    if len(set(prices)) != len(prices):
+        problems.append("PADDLE_PRICE_IDS uses the same price for two plans")
     if s.news_provider in NEWS_KEY_PROVIDERS and not s.news_commercial_license:
         problems.append(
             f"{s.news_provider} needs a paid plan for commercial use: set "

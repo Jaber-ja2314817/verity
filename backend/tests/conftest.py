@@ -98,3 +98,28 @@ async def any_store(request, tmp_path):
     await store.init()
     yield store
     await store.aclose()
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def open_site(request, tmp_path, fake_llm, fake_search, monkeypatch):
+    """Starts the app with these settings, on both databases. Returns a site_helpers.Site."""
+    from site_helpers import Site
+    from test_api import make_settings
+
+    monkeypatch.setattr(
+        "app.passwords.LOG_N", 4
+    )  # hashing at full cost would take most of the time
+    database_url = request.getfixturevalue("pg_url") if request.param == "postgres" else ""
+    running = []
+
+    def start(*, mailbox=None, paddle=None, **settings):
+        base = {"public_url": "https://verity.example", "admin_secret": "a" * 32}
+        s = make_settings(tmp_path, database_url=database_url, **(base | settings))
+        site = Site(s, fake_llm, fake_search, mailbox, paddle)
+        running.append(site)
+        site.client.__enter__()
+        return site
+
+    yield start
+    for site in running:
+        site.client.__exit__(None, None, None)

@@ -11,19 +11,23 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 
+from .account_api import COOKIE, create_account_router, member_of
+from .accounts import AccountError, Accounts
 from .api_v1 import create_admin_router, create_v1_app
+from .billing import Billing, Paddle
 from .config import Settings, get_settings, startup_problems
 from .events import TERMINAL, EventBus
 from .llm import LLM
+from .mailer import Mailer, SmtpMailer
 from .news import news_from_settings
 from .pipeline import orchestrator
 from .pipeline.orchestrator import Deps
-from .plans import Plan, plan_or_free
+from .plans import Plan
 from .ratelimit import rate_limit_ip
 from .schemas import CheckRecord, CheckRequest, validate_check_request
 from .search import Search
 from .store import Store, make_store, new_id, utc_now
-from .usage import Refused, site_quota
+from .usage import Refused, member_quota, site_quota, user_owner
 
 log = logging.getLogger("verity")
 
@@ -106,9 +110,12 @@ def create_app(
     events: EventBus | None = None,
     run_check: RunCheck | None = None,
     news: Any = None,
+    mailer: Mailer | None = None,
+    paddle: Paddle | None = None,
 ) -> FastAPI:
     """Build the app. Tests inject fakes; production builds real clients in the lifespan."""
-    injected = any(x is not None for x in (llm, search, store, events, run_check, news))
+    fakes = (llm, search, store, events, run_check, news, mailer, paddle)
+    injected = any(x is not None for x in fakes)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -151,6 +158,8 @@ def create_app(
             semaphore=asyncio.Semaphore(s.max_concurrent_checks),
             news=news if news is not None else news_from_settings(s, st),
         )
+        app.state.accounts = Accounts(st, s, mailer or (SmtpMailer(s) if s.email_on else None))
+        app.state.billing = Billing(st, s, paddle or (Paddle(s) if s.billing_on else None))
         app.state.run_check = run_check or orchestrator.run_check
         app.state.tasks = set()  # strong references, so running checks are not GC'd
         app.state.active_ids = set()  # ids of the checks running in this process
@@ -181,6 +190,11 @@ def create_app(
     async def bad_request(_: Request, exc: RequestValidationError) -> JSONResponse:
         return JSONResponse({"detail": "Invalid request body."}, status_code=400)
 
+    @app.exception_handler(AccountError)
+    async def account_error(_: Request, exc: AccountError) -> JSONResponse:
+        headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else None
+        return JSONResponse({"detail": exc.message}, status_code=exc.status, headers=headers)
+
     @app.get("/api/health")
     async def health(request: Request) -> dict:
         s: Settings = request.app.state.settings
@@ -189,6 +203,10 @@ def create_app(
             "models": {"fast": s.model_fast, "judge": s.model_judge},
             "version": os.environ.get("GIT_SHA", "dev"),
             "news_search": request.app.state.deps.news is not None,
+            "news_provider": s.news_provider,  # GDELT asks to be credited on the page
+            "accounts": s.accounts_on,
+            "billing": s.billing_on,
+            "email": s.email_on,
         }
 
     async def admit(
@@ -211,9 +229,12 @@ def create_app(
             input_preview=submitted[:300],
             input=submitted,
         )
-        quota = site_quota(
-            state.settings, rate_limit_ip(request, state.settings.trusted_proxy_hops)
-        )
+        if user := await member_of(request):
+            plan = await state.billing.plan(user.id)
+            quota = member_quota(state.settings, user.id, plan)
+        else:
+            ip = rate_limit_ip(request, state.settings.trusted_proxy_hops)
+            quota = site_quota(state.settings, ip)
         try:
             await state.store.admit(record, quota, state.settings.max_claims)
         except Refused as e:
@@ -234,10 +255,23 @@ def create_app(
         log.info("check %s queued (%s)", record.id, record.input_type)
 
     async def plan_of(state: Any, user_id: str) -> Plan:
-        return plan_or_free(None)
+        return await state.billing.plan(user_id)
 
     app.mount("/v1", create_v1_app(lambda: app.state, start, plan_of))
     app.include_router(create_admin_router(lambda: app.state))
+    app.include_router(create_account_router(lambda: app.state))
+
+    async def readable(check_id: str, request: Request) -> CheckRecord | None:
+        """A website check can be read by anyone with its link, so it can be shared. An API check
+        is private to its key, and to the account that owns the key."""
+        state = request.app.state
+        record = await state.store.get_check(check_id)
+        if record is None or not record.api_key_id:
+            return record
+        user = await state.accounts.user_for(request.cookies.get(COOKIE))
+        if user and await state.store.check_owner(check_id) == user_owner(user.id):
+            return record
+        return None
 
     @app.post("/api/checks", status_code=202)
     async def create_check(body: CheckRequest, request: Request):
@@ -290,16 +324,15 @@ def create_app(
 
     @app.get("/api/checks/{check_id}")
     async def get_check(check_id: str, request: Request):
-        record = await request.app.state.store.get_check(check_id)
-        if record is None or record.api_key_id:  # API checks are private to their key
+        record = await readable(check_id, request)
+        if record is None:
             return JSONResponse({"detail": "Check not found."}, status_code=404)
         return record
 
     @app.get("/api/checks/{check_id}/events")
     async def check_events(check_id: str, request: Request):
         state = request.app.state
-        found = await state.store.get_check(check_id)
-        if found is None or found.api_key_id:
+        if await readable(check_id, request) is None:
             return JSONResponse({"detail": "Check not found."}, status_code=404)
 
         async def stream() -> AsyncIterator[str]:

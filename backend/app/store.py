@@ -318,14 +318,15 @@ class Store:
         return None
 
     async def sweep(self) -> None:
-        """Delete expired rate windows, so the table stays small."""
-        await self.db.run(
-            "DELETE FROM rate_windows WHERE expires_at < ?", (self.now().timestamp(),)
-        )
+        """Delete expired rate windows, sessions and email links, so those tables stay small."""
+        now = self.now()
+        await self.db.run("DELETE FROM rate_windows WHERE expires_at < ?", (now.timestamp(),))
+        for table in ("sessions", "email_tokens"):
+            await self.db.run(f"DELETE FROM {table} WHERE expires_at <= ?", (now.isoformat(),))
 
     # ---- API keys ----
-    async def create_api_key(self, key: ApiKey, key_hash: str) -> None:
-        await self.db.run(
+    async def create_api_key(self, key: ApiKey, key_hash: str, tx: Tx | None = None) -> None:
+        await (tx or self.db).run(
             f"INSERT INTO api_keys ({KEY_COLUMNS}, key_hash) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (key.id, key.name, key.prefix, key.created_at, key.revoked_at, key.rate_per_minute,
