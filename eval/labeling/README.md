@@ -2,7 +2,7 @@
 
 Verity is measured against the labels in `eval/`. One person wrote them with AI help. Two people now label every claim again, each on their own. You do not need to know anything about programming.
 
-**Time.** Count the claims (the page shows how many) and allow 2 to 4 minutes for each. For 150 claims that is 5 to 10 hours per person. Spread it over a few days.
+**Time.** Count the claims (the page shows how many) and allow 2 to 4 minutes for each. For the 146 claims that is about 5 to 10 hours per person. Spread it over a few days.
 
 **The owner prepares the page** (once, and does not change any claim until both people are done):
 

@@ -262,7 +262,7 @@ verity/
 │   ├── smoke_test.py               # one real end-to-end check (local or deployed URL)
 │   └── run_eval.py                 # benchmark: single model vs jury
 ├── eval/
-│   ├── claims.jsonl                # human-verified labeled claims
+│   ├── claims*.jsonl               # labeled claims (who checked them: eval/labeling/)
 │   └── results/                    # eval outputs (JSON + markdown)
 ├── deploy/
 │   ├── build_and_push.sh
@@ -856,6 +856,8 @@ Format: `[{"title": "...", "type": "text" | "url", "value": "..."}]`. Use 6 exam
 ## 9. Evaluation / benchmark (`eval/`, `scripts/run_eval.py`)
 
 Purpose: real numbers for the README, the video and the Benchmark page (Potential Impact and Technological Implementation).
+
+> This section is the first plan. What was built since then (three sets, stage scores, labels by two people) is in `docs/BENCHMARK.md`.
 
 1. **[HUMAN + CLAUDE CODE] Build `eval/claims.jsonl`:** 40 claims, 20 true and 20 false, across science, health, history, geography and technology. Avoid current politics. Format: `{"id": "c01", "claim": "...", "label": "TRUE"|"FALSE", "evidence_url": "https://..."}`. Claude Code may **suggest** candidates, but **a human must confirm every label** using the `evidence_url`. Labels must be correct, or the benchmark is worthless.
 2. `run_eval.py` runs every claim (as text input) through the real pipeline in two modes:

@@ -22,8 +22,8 @@ that are verified against their sources and a jury of two NVIDIA Nemotron models
 - **Fully auditable.** The model trace lists every AI call: which Nemotron model, which step,
   tokens, time and cost, and the cost of the web searches. A typical check takes 10–30 seconds.
 - **Repeated claims are reused.** A claim checked before gets its earlier verdict with the date of
-  that check: up to a week for settled facts, a few hours for recent events. "Check again" forces a
-  new check.
+  that check: up to a week for settled facts, a few hours for recent events, and never past midnight
+  UTC for a claim about "today" or "this year". "Check again" forces a new check.
 - **Measured, not claimed.** A benchmark page compares a single model with the jury on a test set, and
   scores search and judging separately.
 - **An API and accounts.** Other apps can check claims through [`/v1`](docs/API.md). Visitors can sign
@@ -54,7 +54,7 @@ tool call, optional tool call, or JSON parsed from text.
 
 ## How we use Tavily
 
-- **Search** with `basic` depth, 3 queries per claim, results cached for 24 hours.
+- **Search** with `basic` depth, 3 queries per claim, results cached for a few hours.
 - **Full page text** (`include_raw_content`) so the model sees the passages most relevant to the
   claim, not only a short snippet. Quotes are verified against this text.
 - **Domain diversity:** at most 2 sources per site and 8 per claim, ranked with a small, fixed list
@@ -103,22 +103,30 @@ flowchart TD
   full result. This suits serverless hosting, where work left running after a response may be paused.
 - Web content is treated as untrusted data: it is tagged in prompts, the models are told never to
   follow instructions inside sources, and every quote shown is checked by code.
-- Protection: 5 checks per visitor per 10 minutes, 150 checks per day each for visitors, members and
-  the API, at most 3 claims and 2 extra queries per claim, and a 240-second time limit. Limits are
+- Protection: 5 checks per visitor per 10 minutes, separate daily ceilings for visitors, free accounts,
+  paid accounts and the operator's API keys, at most 3 claims and 2 extra queries per claim, and a 240-second time limit. Limits are
   counted in the database, so they hold however many servers are running.
 - Storage: Postgres when `DATABASE_URL` is set, else a local SQLite file. Both run the same queries
   and the same tests.
 
 ## Benchmark
 
-`eval/claims_draft.jsonl` holds 40 claims (20 `TRUE`, 20 `FALSE`), each with an evidence link.
-`scripts/run_eval.py` checks every claim through the full pipeline and compares a single model (the
-Lightning draft) with the two-model jury. The results appear on the site's Benchmark page.
+`scripts/run_eval.py` sends labeled claims through the full pipeline and compares a single model (the
+Lightning draft) with the two-model jury. There are three sets, each claim with an evidence link:
 
-_Results: to be added once a team member has confirmed every label (see `eval/VERIFY_CLAIMS.md`)._
+| Set | Claims | What is in it |
+|---|---|---|
+| core | 46 | Plain facts and recent news, `TRUE` or `FALSE` |
+| hard | 24 | Common myths, exact numbers and near misses, `TRUE` or `FALSE` |
+| tough | 76 | All four labels: missing context, cause and effect, scope, several facts in one claim, open questions |
 
-Limits of this method: 40 claims is a small set, the claims are short factual statements (no
-`MISLEADING` cases), and web search results change over time.
+The only published result so far is core, from November 2026: the jury got all 46 right and the single
+model 44, counting `MISLEADING` as right for a `FALSE` claim. That set is too easy to show whether a change helps, which is why the other two exist; **they have not been run yet**.
+Runs from now on also score each stage, so that a wrong verdict can be put down to search, reading or
+judging. [docs/BENCHMARK.md](docs/BENCHMARK.md) has the commands, the cost and the scoring rules.
+
+Limits of this method: the sets are small, search results change over time, and one person wrote the
+labels with AI help. [Two people still have to check them](eval/labeling/README.md).
 
 ## Run locally
 

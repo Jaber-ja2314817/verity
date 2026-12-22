@@ -12,7 +12,7 @@
 
 The jury already scores near 100% on core, so that set cannot show whether a change helps. Use tough for that. The page puts the hardest set with a result on top.
 
-**Who made the labels.** One person wrote them with AI help. Nobody else has checked them until `label_status` says so in the claim files. The results and the page count this themselves. How two people check them: [eval/labeling/README.md](../eval/labeling/README.md).
+**Who made the labels.** One person wrote them with AI help. Nobody else has checked them until `label_status` says so in the claim files. The results and the page count this themselves. How two people check them: [eval/labeling/README.md](../eval/labeling/README.md). An AI check compared the labels with a second opinion, and four tough claims with a doubtful answer were removed because of it (t14, t45, t68 and t72). It does not replace the two people: see [eval/labeling/AI_CHECK.md](../eval/labeling/AI_CHECK.md), and do not show it to them before they have finished.
 
 ## Run it
 
@@ -32,7 +32,7 @@ You need `NEBIUS_API_KEY`, `TAVILY_API_KEY`, `MODEL_FAST` and `MODEL_JUDGE` in `
 |---|---|---|---|
 | core | 46 | 147 to 239 | $1.18 to $1.91 |
 | hard | 24 | 77 to 125 | $0.61 to $1.00 |
-| tough | 80 | 256 to 416 | $2.05 to $3.33 |
+| tough | 76 | 243 to 395 | $1.95 to $3.16 |
 
 The low number is 3 searches and one page read per claim. The high number adds the jury's 2 extra searches for every claim. A failed claim that runs again costs its credits again.
 
@@ -66,7 +66,7 @@ This works while the text and the evidence links of the claims stay the same. If
 - UNVERIFIED is right for a claim labeled UNVERIFIED. For any other claim it is wrong and counts as an abstention.
 - Claims that failed with an error are left out and counted separately.
 
-Each score has a 95% interval (Wilson). With 80 claims it is roughly 10 points wide on each side, so a small gain means nothing yet. To compare the single model with the jury, look at the claims that only one of them got right (exact McNemar test). `latest.md` also has the average of the four labels, so that a label with many claims does not hide a weak one.
+Each score has a 95% interval (Wilson). With 76 claims it is roughly 10 points wide on each side, so a small gain means nothing yet. To compare the single model with the jury, look at the claims that only one of them got right (exact McNemar test). `latest.md` also has the average of the four labels, so that a label with many claims does not hide a weak one.
 
 ## Where it goes wrong
 

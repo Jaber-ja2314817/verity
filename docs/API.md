@@ -72,7 +72,8 @@ Up to 3 claims per check are verified.
 - `search` says where the sources came from: `web`, `news` or `mixed`.
 - `checked_at` is when the claim was checked. It is earlier than `created_at` when the result was
   reused: a claim checked in the last 7 days (6 hours for recent events and `UNVERIFIED`) is not
-  searched again. Send `"fresh": true` to force a new check.
+  searched again. A result about a recent event, or a claim with words like "today" or "this year", is
+  never reused after midnight UTC. Send `"fresh": true` to force a new check.
 - `claims_counted` is how many claims this check used from the monthly allowance (see below).
 - `failed: true` marks a claim that could not be checked, for example because the search was down. Its
   `verdict` is `UNVERIFIED` only as a placeholder, and it is not counted.
@@ -88,7 +89,8 @@ Send `Authorization: Bearer vrt_...` on every request. A key has three limits, a
 - **Checks per minute.**
 
 A check reserves up to 3 claims while it runs and gives back what it did not use. When fewer are left,
-it covers only that many; the others are listed in `skipped_claims`. A key made on an account page uses
+it covers only that many; the others are listed in `skipped_claims`. When running checks hold all that
+are left, a new check gets `429` with `Retry-After: 30`. A key made on an account page uses
 the account's plan, shared with the website; a key made by the operator has its own limits.
 
 `GET /v1/usage`:
@@ -108,8 +110,8 @@ the account's plan, shared with the website; a key made by the operator has its 
 | `400` | Invalid body (text too short or long, both or neither of `text`/`url`, bad `mode`). Not counted. |
 | `401` | Missing, wrong or revoked key. |
 | `404` | Unknown check id, or a check that belongs to another key. |
-| `429` | The key's limit per minute, per day or per month is reached. `Retry-After` says how many seconds to wait. |
-| `503` | The whole API's daily capacity is reached. `Retry-After` is seconds to 00:00 UTC. |
+| `429` | The key's limit per minute, per day or per month is reached, or running checks hold its last claims. `Retry-After` says how many seconds to wait. |
+| `503` | The daily capacity shared with other customers is reached. `Retry-After` is seconds to 00:00 UTC. |
 
 Errors look like `{"detail": "..."}`.
 
@@ -162,7 +164,8 @@ work on the judged site.
 
 ## Limits to know
 
-- `API_DAILY_CHECK_CAP` (150) limits all API keys together, separately from the website. Raise it
-  before you sell more than that.
+- `API_DAILY_CHECK_CAP` (150) limits all keys made at `/admin` together, separately from the website and
+  from accounts. Raise it before you sell more than that. Keys of accounts count with their account:
+  see [ACCOUNTS.md](ACCOUNTS.md).
 - Checks are private to their key: they are not reachable through the website's share links.
 - The API is not rate-limited by IP; the key is the identity. Protect keys like passwords.

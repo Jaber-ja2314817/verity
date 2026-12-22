@@ -69,7 +69,7 @@ export default function ProgressStepper({
   queued?: boolean;
 }) {
   const status = queued
-    ? "Waiting in line — other checks are running."
+    ? "Waiting in line. Other checks are running."
     : step >= STEPS.length - 1
       ? "Done."
       : `${STEPS[step]}…`;

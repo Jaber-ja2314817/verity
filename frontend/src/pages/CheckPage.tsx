@@ -231,7 +231,7 @@ function CheckView({ id }: { id: string }) {
         <div className="rounded-2xl border border-line bg-surface p-6 text-center sm:p-8">
           <p className="font-semibold">No checkable factual claims found.</p>
           <p className="mt-2 text-sm text-muted">
-            Verity checks statements of fact — numbers, dates, events, scientific facts. Opinions,
+            Verity checks statements of fact: numbers, dates, events, scientific facts. Opinions,
             predictions and open questions can't be fact-checked.
           </p>
           {record.skipped_claims.length === 0 && (

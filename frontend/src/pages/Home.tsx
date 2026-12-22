@@ -76,7 +76,7 @@ export default function Home() {
           <em className="text-accent">look into it.</em>
         </h1>
         <p className="mt-6 max-w-md text-base leading-relaxed text-muted">
-          Bring a claim. Trace the sources. See what holds up—and where the evidence stops.
+          Bring a claim. Trace the sources. See what holds up, and where the evidence stops.
         </p>
       </section>
 

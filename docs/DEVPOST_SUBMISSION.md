@@ -1,5 +1,9 @@
 # Devpost submission text
 
+> This is the text of October 2026, kept as it was. Two things in it are no longer right: "under half a
+> cent per claim" counts only the models, not the search (about 2.4 cents more, see the README), and the
+> app has changed since.
+
 Copy each section into the matching Devpost field. Fill in the two `_TODO_` items first.
 
 - **Project name:** Verity

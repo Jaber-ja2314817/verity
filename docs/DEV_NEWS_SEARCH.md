@@ -80,8 +80,8 @@ snippet, so such an article is dropped: a title alone cannot back a quote, and i
 towards `NEWS_MIN_SOURCES`. The same goes for a GDELT article whose text has nothing to do with
 the claim. Page text is treated as untrusted data, like everything else from the web.
 
-News results follow the cache rules of web search. They are kept for `SEARCH_CACHE_HOURS`, they
-are kept apart per customer when `SHARE_CACHE_BETWEEN_CUSTOMERS=false`, and a check that asks for
+News results follow the cache rules of web search. They are kept until the end of the day (UTC), for
+at most `SEARCH_CACHE_HOURS` and no longer than `CLAIM_CACHE_HOURS_RECENT`; they are kept apart per customer when `SHARE_CACHE_BETWEEN_CUSTOMERS=false`, and a check that asks for
 a fresh search skips them and stores new ones. Results of a failed search are not kept.
 
 ## How GDELT is used
@@ -103,7 +103,8 @@ a fresh search skips them and stores new ones. Results of a failed search are no
 - **Agency stories.** Many sites carry the same story under the same title. Only the first one is
   used.
 - **Credit.** Show "The GDELT Project" with a link to <https://www.gdeltproject.org/> wherever its
-  results are shown. `news_credit()` in `backend/app/news.py` returns the text and the link.
+  results are shown. The site does this by itself when `NEWS_PROVIDER=gdelt`
+  (`frontend/src/components/GdeltCredit.tsx`). Do the same in an app that uses the API.
 
 ## How article pages are downloaded
 

@@ -24,17 +24,35 @@ What counts:
 - A claim counts when it gets an answer, including UNVERIFIED and answers reused from the cache.
 - A claim or check that fails does not count.
 - A check reserves up to three claims when it starts and gives back what it did not use. With one
-  claim left in the month, a check covers one claim.
+  claim left in the month, a check covers one claim. While running checks hold the last claims, a new
+  one is refused for a moment ("try again when they have ended").
 
-Whatever the plans allow, three daily ceilings limit what you can spend: `DAILY_CHECK_CAP` (visitors),
-`MEMBER_DAILY_CHECK_CAP` (all accounts together) and `API_DAILY_CHECK_CAP` (all API keys together).
-**Raise the last two before selling**, or paying customers can be refused because of others.
+Whatever the plans allow, four daily ceilings limit what you can spend. Each group has its own, so one
+group can never use up another's:
+
+| Setting | Who shares it | Default |
+| --- | --- | --- |
+| `DAILY_CHECK_CAP` | Visitors who are not signed in | 150 |
+| `MEMBER_DAILY_CHECK_CAP` | All free accounts, with their API keys | 150 |
+| `PAID_DAILY_CHECK_CAP` | All accounts with a paid plan, with their API keys | 500 |
+| `API_DAILY_CHECK_CAP` | API keys you made yourself at `/admin` | 150 |
+
+**Raise `PAID_DAILY_CHECK_CAP` as you sell more plans**, or paying customers can be refused because of
+each other. The app does not start to sell when it is below the largest plan's `daily_checks`.
 
 ## Email
 
-Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` and `PUBLIC_URL`. New
-accounts must then confirm their address, and passwords can be reset. Without email, anyone can sign
-up with any address and a forgotten password is lost, so set it up before selling plans.
+Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` and `PUBLIC_URL`. Then:
+
+- **Signing up asks only for the address.** The email has a link, valid for 24 hours, to the page where
+  the password is chosen. So only the owner of a mailbox can use an account with its address.
+- **A forgotten password can be reset** with a link that is valid for one hour. That signs the account
+  out everywhere. API keys keep working, and the page says how many there are.
+
+Without email, people choose the password when they sign up, anyone can sign up with any address and a
+forgotten password is lost, so set it up before selling plans. If you turn email on later, accounts
+from before it must confirm their address once, through "Forgot password". That also ends the API keys
+they had, because until then the account could have been anyone's.
 
 ## Payments with Paddle
 
@@ -45,8 +63,8 @@ with separate keys.
 1. **Catalog:** create one product per paid plan with a monthly price. Copy the price ids (`pri_...`).
 2. **Checkout settings:** set the default payment link to `<PUBLIC_URL>/checkout`. In production,
    also request approval for your domain.
-3. **Developer tools > Authentication:** create an API key with write access to transactions,
-   subscriptions and customer portal sessions, and a client-side token.
+3. **Developer tools > Authentication:** create an API key that can read and write transactions and
+   write subscriptions and customer portal sessions, and a client-side token.
 4. **Developer tools > Notifications:** add a destination `<PUBLIC_URL>/api/billing/webhook` for all
    `subscription.*` events. Copy its secret key.
 5. Set the variables and restart:
@@ -58,6 +76,7 @@ with separate keys.
    PADDLE_WEBHOOK_SECRET=...
    PADDLE_CLIENT_TOKEN=...
    PADDLE_PRICE_IDS={"plus":"pri_...","pro":"pri_..."}
+   PAID_DAILY_CHECK_CAP=500
    SHARE_CACHE_BETWEEN_CUSTOMERS=false
    ```
 
@@ -72,8 +91,16 @@ How it works:
 
 - The server creates the checkout, and `/checkout` opens it. A plan changes only when Paddle's signed
   webhook arrives, never because of something the browser says.
+- An account has one open checkout. Asking again shows the same one, so paying in two tabs cannot start
+  two plans. Between the payment and the webhook a new checkout is refused.
 - Webhooks can arrive late, twice or out of order. Each subscription keeps the time of its newest
   event and ignores older ones.
+- A cancelled plan ends on its last paid day, at the latest three days after it if Paddle's last webhook
+  never arrives.
+- Subscriptions made in the sandbox do not count once `PADDLE_ENVIRONMENT=production`: anyone can pay
+  there with a test card.
+- If an account ever has two plans that are both charged, or a deleted account is still charged, the
+  server logs an error with the subscription ids. Refund and cancel them in Paddle.
 - After a failed payment the plan keeps working while Paddle retries. Set in Paddle what happens when
   the retries end.
 - Customers upgrade on their account page and pay the difference at once. To cancel, change the card
@@ -95,5 +122,8 @@ privacy policy and a refund policy; Paddle checks for them when it approves your
 - Sign-in attempts are limited per address (10 in 15 minutes) and per IP (40). Sign-ups are limited to
   `SIGNUPS_PER_IP_PER_DAY`.
 - With email on, neither sign-up nor password reset reveals whether an address has an account.
-- Deleting an account deletes its checks, API keys and sessions. Usage counts stay under a random id.
-  Paddle keeps the payment records it has to keep.
+- The password is checked again at the moment it is used, so a sign-in or password change that was under
+  way cannot undo a reset.
+- An account can be deleted once its plan is cancelled and none of its checks is running. That deletes
+  its checks (their share links stop working), API keys and sessions, and the rest of a paid period is
+  lost. Usage counts stay under a random id. Paddle keeps the payment records it has to keep.

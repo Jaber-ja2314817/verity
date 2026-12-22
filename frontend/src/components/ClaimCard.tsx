@@ -14,7 +14,7 @@ const RUNNING_TEXT: Record<string, string> = {
   searching: "Searching the web…",
   assessing: "Reading sources and checking quotes…",
   jury: "Two models are deciding independently…",
-  debating: "The models disagreed — searching for more evidence…",
+  debating: "The models disagreed. Searching for more evidence…",
   done: "Finishing…",
 };
 
@@ -88,7 +88,7 @@ export function ClaimSkeleton({ claim }: { claim: ClaimProgress }) {
       <div className="mt-4 flex items-center gap-2 text-sm text-muted">
         <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-accent motion-reduce:animate-none" />
         {claim.stage === "debating" && claim.rechecked
-          ? "Both models found too little evidence — searching again…"
+          ? "Both models found too little evidence. Searching again…"
           : RUNNING_TEXT[claim.stage]}
       </div>
       <div className="mt-4 space-y-2" aria-hidden>
