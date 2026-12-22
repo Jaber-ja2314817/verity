@@ -203,7 +203,7 @@ def test_select_passages_chooses_like_the_plain_way():
     assert found > 1000
 
 
-@pytest.mark.parametrize("page", ["2\n" * 25_000, "2. " * 16_000, "2\n3\n" * 12_500])
+@pytest.mark.parametrize("page", ["2\n" * 25_000, "2! " * 16_000, "2\n3\n" * 12_500])
 def test_a_page_of_tiny_sentences_does_not_block_the_server(page):
     """This took 6 seconds, for each of up to 20 pages."""
     start = time.perf_counter()

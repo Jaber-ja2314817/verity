@@ -1,6 +1,6 @@
-"""Are two words the same word, only spelled or inflected differently? quotes.py asks this about a
-quote that a model copied with a small slip. When in doubt the answer is no: a refused quote is
-lost, but an accepted one with another meaning would be wrong."""
+"""Are two words the same word, only written differently? quotes.py asks this about a quote that a
+model copied with a small slip. When in doubt the answer is no: a refused quote is lost, but an
+accepted one with another meaning would be wrong."""
 
 import re
 import unicodedata
@@ -54,45 +54,48 @@ _LE = re.compile("([aiou]|um)ble$|(bt|mp|ng|nt)le$")  # visible, visibly; not ap
 _DOUBLES = re.compile("^[^aeiou]+[aeiou][^aeiouwxy]$")  # strip, stripped; striped is of stripe
 
 
+# Common words that no other widespread language has.
+ENGLISH = frozenset("the and that with this from which were would their who they about".split())
+_LETTERS = str.maketrans({"ł": "l", "ø": "o", "đ": "d", "ı": "i", "ß": "ss", "æ": "ae", "œ": "oe"})
+
+
+def is_english(words: list[str]) -> bool:
+    """English text has about one of these in eight words, other text hardly any."""
+    return 25 * sum(w in ENGLISH for w in words) >= len(words)
+
+
 def same_word(x: str, y: str) -> bool:
-    """Both in lower case. Yes for colour and color, or claim and claims. No for words that merely
-    look alike, such as Austria and Australia or hypertension and hypotension."""
+    """For English words in lower case and without accents. Yes for colour and color, or claim and
+    claims. No for words that merely look alike, such as Austria and Australia."""
     if not (x.isalpha() and y.isalpha()) or min(len(x), len(y)) < MIN_LETTERS:
         return False
     if max(len(x), len(y)) > MAX_LETTERS:
         return False
-    plain = _plain(x), _plain(y)
-    if x == plain[0] or y == plain[1]:  # one lacks the accents; with other accents it is another
-        x, y = plain
     x, y = _american(x), _american(y)
     return x == y or _is_form_of(y, x) or _is_form_of(x, y)
 
 
 def without_accents(word: str) -> str:
-    """Erdoğan -> Erdogan. Only in scripts where a mark is an accent: in Korean, Japanese or Hindi
-    it makes another letter, as it does in the Russian й."""
-    letters = unicodedata.normalize("NFC", word)
-    return "".join(_bare(c) for c in letters if not (c < _ACCENTS_END and unicodedata.combining(c)))
+    """Erdoğan -> Erdogan. On an English page an accent never makes another word."""
+    if word.isascii():
+        return word
+    letters = unicodedata.normalize("NFC", word.translate(_LETTERS))
+    bases = (unicodedata.normalize("NFD", c)[0] for c in letters)
+    return "".join(b if b.isascii() else c for b, c in zip(bases, letters, strict=True))
 
 
-_ACCENTS_END = "\u0700"  # Latin, Greek, Cyrillic, Hebrew and Arabic come before it
-
-
-def _bare(letter: str) -> str:
-    base = unicodedata.normalize("NFD", letter)[0]
-    return base if base < _ACCENTS_END and letter not in "йЙ" else letter
-
-
-def _plain(word: str) -> str:
-    """Without the accents that a model may drop. Those that can change the meaning stay: German
-    umlauts (würde, wurde) and one on the last vowel (publié, publie)."""
-    word = unicodedata.normalize("NFC", word)
-    bases = [_bare(c) for c in word]
-    last_vowel = max((i for i, c in enumerate(bases) if c in "aeiouy"), default=-1)
-    return "".join(
-        c if c in "äöü" or i == last_vowel else base
-        for i, (c, base) in enumerate(zip(word, bases, strict=True))
-    )
+def lacks_accents(copy: str, original: str) -> bool:
+    """For pages in other languages: is `copy` the same word with some accents dropped? Not one
+    that can change the meaning: ä, ö, ü and å (würde, wurde), the accent on the last vowel
+    (publié, publie), and marks that make another letter, as in Russian й, Korean or Hindi."""
+    if len(copy) != len(original) or len(copy) < MIN_LETTERS:
+        return False
+    bases = [unicodedata.normalize("NFD", c)[0] for c in original]
+    last_vowel = max((i for i, b in enumerate(bases) if b in "aeiouy"), default=-1)
+    return all(
+        a == c or (a == b and b < "\u0700" and c not in "äöüåй" and i != last_vowel)
+        for i, (a, b, c) in enumerate(zip(copy, bases, original, strict=True))
+    )  # Latin, Greek, Cyrillic and Arabic letters come before U+0700
 
 
 def _american(word: str) -> str:

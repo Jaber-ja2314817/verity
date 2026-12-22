@@ -15,6 +15,7 @@ from tavily.errors import TimeoutError as TavilyTimeoutError
 from .jsonutil import whole_text
 from .reliability import domain_reliability
 from .schemas import Reliability, Source
+from .sentences import sentence_ends
 from .store import Store
 from .trace import cache_scope, count_search_credits, may_use_cache
 from .usage import day_of
@@ -214,9 +215,8 @@ def claim_terms(claim: str) -> dict[str, float]:
 
 def _units(text: str) -> list[tuple[int, int]]:
     """(start, end) spans of sentences, long ones split at whitespace."""
-    spans = []
-    for m in re.finditer(r"[^\n]+?(?:[.!?](?=\s)|\n|$)", text):
-        start, end = m.start(), m.end()
+    spans, start = [], 0
+    for end in [*sentence_ends(text), len(text)]:
         while end - start > MAX_UNIT_CHARS:
             cut = text.rfind(" ", start + 1, start + MAX_UNIT_CHARS)
             cut = cut if cut > start else start + MAX_UNIT_CHARS
@@ -224,6 +224,7 @@ def _units(text: str) -> list[tuple[int, int]]:
             start = cut
         if text[start:end].strip():
             spans.append((start, end))
+        start = end
     return spans
 
 

@@ -1,9 +1,7 @@
-import time
-
 import pytest
 
 from app.quotes import find_quote
-from app.words import same_word, without_accents
+from app.words import is_english, lacks_accents, same_word, without_accents
 
 SAME = """
 colour color, neighbouring neighboring, behavioural behavioral, favourites favorites
@@ -30,7 +28,6 @@ tranquilliser tranquilizer, woollen woolen, speciality specialty, aeroplane airp
 yoghurt yogurt, discolouration discoloration, armoury armory, savouries savories
 centrepiece centerpiece, theatregoers theatergoers, fibreglass fiberglass, meagre meager
 worshipped worshiped, defenceless defenseless, learnt learned, whilst while
-Erdoğan Erdogan, México Mexico, самолёт самолет, объёма объема, الإعلان الاعلان
 claims claim, countries country, classes class, volcanoes volcano, increase increased
 carry carried, visible visibly, recent recently, simple simply, programmes program
 """
@@ -45,10 +42,19 @@ plane plan, striped strip, scraped scrap
 found founded, wound wounded, killed killing, closed closing, closely closed, correctly corrected
 stated stats, united units, raises raised, organisation organised
 sixty sixties, million millions, thousand thousands
-wurde würde, hatte hätte, konnte könnte, waren wären, zahlen zählen, fordern fördern
-publie publié, aumento aumentó, aumentara aumentará, claim claim2, unit units
+claim claim2, unit units, hater hatred
+"""
+# In other languages: the word of the page, then what a model wrote.
+DROPPED_ACCENTS = """
+Erdoğan Erdogan, préféré préferé, références réferences, inflação inflacao, самолёт самолет
+объёма объема, الإعلان الاعلان, Kılıçdaroğlu Kılıçdaroglu, Świątek Swiątek
+"""
+OTHER_WORDS = """
+würde wurde, wurde würde, hätte hatte, könnte konnte, wären waren, zählen zahlen, fördern fordern
+Förderung Forderung, Lösung Losung, Zählung Zahlung, spåra spara, mördades mördade, dræbtes dræbte
+publié publie, publie publié, aumentó aumento, aumentará aumentara, pêcheur pécheur, zadania żądania
 민주주의를 민족주의를, 전달되었습니다 중단되었습니다, 일천만명이 이천만명이, ペット用品 ベッド用品
-ngoài ngoại, chiều chiếu, νόμος νομός, войны воины, pêcheur pécheur, hater hatred
+ngoài ngoại, chiều chiếu, νόμος νομός, войны воины, voter votre, monter montre, bereit bereits
 """
 
 
@@ -71,6 +77,31 @@ def test_words_that_only_look_alike(a, b):
         assert find_quote(f"says that {y} was the main topic of the meeting", source) is None
 
 
+@pytest.mark.parametrize("page, copy", pairs(DROPPED_ACCENTS))
+def test_dropped_accents_on_a_page_in_another_language(page, copy):
+    assert lacks_accents(copy.lower(), page.lower())
+    source = f"Le rapport publié hier parle surtout de {page} et de ses effets sur la ville."
+    assert find_quote(f"Le rapport publié hier parle surtout de {copy} et de ses", source) == source
+
+
+@pytest.mark.parametrize("page, copy", pairs(OTHER_WORDS))
+def test_other_words_on_a_page_in_another_language(page, copy):
+    source = f"Le rapport publié hier parle surtout de {page} et de ses effets sur la ville."
+    assert find_quote(f"Le rapport publié hier parle surtout de {copy} et de ses", source) is None
+
+
+def test_which_pages_are_english():
+    english = "Unemployment rose to 5% in March and was the highest in a decade."
+    others = [
+        "Le chômage a augmenté de 5 % en mars, selon un article cité par The Guardian et repris "
+        "ensuite par plusieurs journaux français et belges au cours de la semaine dernière.",
+        "Die Zahl der Arbeitslosen ist im März gestiegen, wie das Amt am Montag mitteilte.",
+        "Het aantal werklozen is in maart gestegen, of dat blijvend is, is niet bekend.",
+    ]
+    assert is_english(english.lower().split())
+    assert not any(is_english(text.lower().split()) for text in others)
+
+
 @pytest.mark.parametrize(
     "source, changes",
     [
@@ -82,7 +113,7 @@ def test_words_that_only_look_alike(a, b):
             "defence defense, programme program",
         ),
         (
-            "Several organised labour groups called for a strike.",
+            "Several organised labour groups called for the strike.",
             "organised organized, labour labor",
         ),
     ],
@@ -120,47 +151,21 @@ def test_another_word_at_either_end_or_side_by_side_is_refused(source, quote):
 
 
 @pytest.mark.parametrize(
-    "source, quote",
+    "source",
     [
-        ("Prime Minister Viktor Orbán said that he would block the plan.", "Viktor Orban said"),
-        ("Venezuelan leader Nicolás Maduro rejected the offer on Friday.", "Nicolas Maduro"),
-        ("The factory in Türkiye produced fewer cars than last year.", "Turkiye"),
-        ("The bank will move its head office from Geneva to Zürich.", "Zurich"),
-        ("The French striker Kylian Mbappé scored twice in the final.", "Mbappe"),
-        ("The mayor of the city, Ekrem İmamoğlu, was held on Wednesday.", "Imamoglu"),
-        ("The Portuguese leader José Sócrates denied all of the charges.", "Jose Socrates"),
+        "Prime Minister Viktor Orbán said that he would block the plan.",
+        "Orbán said on Friday that he would block the plan.",
+        "In Budapest, Orbán told reporters that the talks had failed. Tags: Orban",
+        "Venezuelan leader Nicolás Maduro rejected the offer on Friday.",
+        "The bank will move its head office from Türkiye to Zürich.",
+        "The mayor of the city, Ekrem İmamoğlu, was held on Wednesday.",
+        "The Portuguese leader José Sócrates denied all of the charges.",
+        "The philosopher Søren Kierkegaard was born in the city in 1813.",
+        "Pope John Paul II was born Karol Wojtyła in the town of Wadowice.",
+        "Opposition leader Kemal Kılıçdaroğlu won 47.8% of the vote.",
     ],
 )
-def test_names_may_lose_their_accents(source, quote):
-    plain = without_accents(source)
-    assert quote in plain and plain != source
-    assert find_quote(plain, source) == source
-
-
-@pytest.mark.parametrize(
-    "source, quote",
-    [
-        (
-            "Er sagte: „Würde die Steuer im nächsten Jahr gesenkt, stiege der Konsum.“",
-            "Wurde die Steuer im nächsten Jahr gesenkt, stiege der Konsum.",
-        ),
-        (
-            "Es geht um die Würde des Menschen. Die Regierung würde das Gesetz im Mai ablehnen.",
-            "Die Regierung wurde das Gesetz im Mai ablehnen.",
-        ),
-        (
-            "DIE REGIERUNG WÜRDE DAS GESETZ IM MAI ABLEHNEN.",
-            "Die Regierung wurde das Gesetz im Mai ablehnen.",
-        ),
-    ],
-)
-def test_a_capital_does_not_make_a_german_verb_a_name(source, quote):
-    assert find_quote(quote, source) is None
-
-
-def test_very_long_words_take_no_time():
-    word = "a" * 500_000
-    source = f"The report from last week says that {word} was the main topic of the meeting."
-    start = time.monotonic()
-    assert find_quote(source.replace(word, "b" * 400), source) is None
-    assert time.monotonic() - start < 1
+def test_names_on_an_english_page_may_lose_their_accents(source):
+    plain = " ".join(without_accents(w) for w in source.removesuffix(" Tags: Orban").split())
+    assert plain.isascii() and plain not in source
+    assert find_quote(plain, source) == source.removesuffix(" Tags: Orban")

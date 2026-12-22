@@ -151,6 +151,128 @@ def test_a_long_exact_copy_is_accepted():
 
 
 @pytest.mark.parametrize(
+    "source, quote",
+    [
+        # the first word stands in place of a "no"
+        ("No deal was reached between the two sides on Friday night.",
+         "The deal was reached between the two sides on Friday night."),
+        ("According to the study, no link was found between the vaccine and autism.",
+         "A link was found between the vaccine and autism."),
+        ("Few patients in the study had serious side effects at the end.",
+         "The patients in the study had serious side effects at the end."),
+        # and it may be left out altogether
+        ("Not all the passengers were rescued after the ferry sank.",
+         "All the passengers were rescued after the ferry sank."),
+        ("The drug isn't safe for children under the age of five.",
+         "safe for children under the age of five"),
+        ("A few countries support the proposal of the European Commission.",
+         "Few countries support the proposal of the European Commission."),
+        # numbers, signs and units
+        ("About 40% of the patients died during the study, the doctors said.",
+         "About 40 patients died during the study, the doctors said."),
+        ("The bridge was built in the 1980s by a firm from Leeds.",
+         "The bridge was built in 1980 by a firm from Leeds."),
+        ("Unemployment rose to 5% in March, the highest in a decade.",
+         "Unemployment rose 5% in March, the highest in a decade."),
+        ("The company reported a loss of £2.5 billion for the last year.",
+         "The company reported a loss of $2.5 billion for the last year."),
+        ("Growth was -0.4% in the second quarter of the year.",
+         "Growth was 0.4% in the second quarter of the year."),
+        ("Between 3-5 people were hurt in the crash on the bridge.",
+         "Between 35 people were hurt in the crash on the bridge."),
+        # small words
+        ("The study found that few patients had serious side effects.",
+         "The study found that a few patients had serious side effects."),
+        ("There is little evidence that the drug works in children.",
+         "There is a little evidence that the drug works in children."),
+        ("Israel was attacked by Iran in the night from Saturday to Sunday.",
+         "Israel attacked Iran in the night from Saturday to Sunday."),
+        ("Two police officers were shot in the city of Dallas on Thursday.",
+         "Two police officers shot in the city of Dallas on Thursday."),
+        ("The report found the claim not able to stand on its own.",
+         "The report found the claim notable to stand on its own."),
+        # English small words mean something else in other languages
+        ("Le maire a dépensé trois cent mille euros pour la nouvelle école.",
+         "Le maire a dépensé trois mille euros pour la nouvelle école."),
+        ("Depremde on bin kişi hayatını kaybetti, yetkililer dün açıkladı.",
+         "Depremde bin kişi hayatını kaybetti, yetkililer dün açıkladı."),
+        ("Over to hundre mennesker ble drept i angrepet i går kveld.",
+         "Over hundre mennesker ble drept i angrepet i går kveld."),
+    ],
+)  # fmt: skip
+def test_small_words_and_signs_that_matter(source, quote):
+    assert find_quote(quote, source) is None
+    assert find_quote(source, source) == source
+
+
+@pytest.mark.parametrize(
+    "source, quote",
+    [
+        ("Prices rose by 5% in May, the office said.",
+         "Prices rose by 5 per cent in May, the office said."),
+        ("The firm paid $5 million to the city for the land.",
+         "The firm paid 5 million to the city for the land."),
+        ("Growth was −0.4% in the second quarter of the year.",
+         "Growth was minus 0.4 percent in the second quarter of the year."),
+        ("The army has 1 200 000 soldiers and the most tanks.",
+         "The army has 1,200,000 soldiers and the most tanks."),
+        ("The mountain is 8,848.86 metres high and the tallest in Asia.",
+         "The mountain is 8 848.86 metres high and the tallest in Asia."),
+        ("The café opened in 1889 and was the first in the city.",
+         "The cafe opened 1889 and was the first in the city."),
+        ("The president cannot stand for the office a third time.",
+         "The president can't stand for the office a third time."),
+        ("Le budget est de 1 200 euros par personne et par an.",
+         "Le budget est de 1200 euros par personne et par an."),
+        ("The talks between the two sides also covered trade.",
+         "Talks between the two sides covered trade."),
+    ],
+)  # fmt: skip
+def test_the_same_in_another_notation(source, quote):
+    assert find_quote(quote, source) == source
+
+
+def test_the_whole_sentence_is_shown_also_with_short_forms_in_it():
+    source = (
+        "It was a Friday. There is no evidence, the U.S. Centers for Disease Control said, that "
+        "the vaccine causes autism in children. Dr. Jones agreed."
+    )
+    found = find_quote("the vaccine causes autism in children", source)
+    assert found == source.removeprefix("It was a Friday. ").removesuffix(" Dr. Jones agreed.")
+    german = "Der Minister bestritt am 5. Mai, dass die Firma das Geld an die Partei gezahlt hat."
+    assert find_quote("die Firma das Geld an die Partei gezahlt hat", german) == german
+    wrapped = "The agency says it has found no proof that\nthe vaccine causes autism in children."
+    assert find_quote("the vaccine causes autism in children", wrapped).startswith("The agency")
+
+
+def test_a_very_long_sentence_does_not_lose_its_negation():
+    start = "evidence that the drug causes cancer in humans was found,"
+    rest = " the agency said after" + " a long review of many papers" * 20 + "."
+    assert find_quote(start, f"No good {start}{rest}") is None
+    assert find_quote(start, f"Some {start}{rest}") == f"Some {start}"
+
+
+def test_of_two_similar_sentences_the_closer_one_is_shown():
+    british = "Labour won the election with a large majority in the lower house, the BBC said."
+    australian = "Labor won the election with a large majority in the lower house."
+    quote = "Labor won the election with large majority in the lower house."
+    assert find_quote(quote, f"{british} {australian}") == australian
+    assert find_quote(quote, f"{australian} {british}") == australian
+
+
+@pytest.mark.parametrize("source", ["", "...", "| --- |", "[...]", "—", "\n\n"])
+def test_a_source_without_words_has_no_quote(source):
+    assert find_quote("The company said that profits rose last year", source) is None
+
+
+def test_a_very_long_word_takes_no_time():
+    source = f"The report from last week says that {'a' * 500_000} was the main topic of it."
+    start = time.perf_counter()
+    assert find_quote(source.replace("a" * 500_000, "b" * 400), source) is None
+    assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize(
     "quote",
     ["the cat sat on a mat and " * 600, "a b " * 3000, "a b a b a b a b a c... " * 1500,
      "the cat sat on a mat and " * 28, "a b " * 98 + "c d",

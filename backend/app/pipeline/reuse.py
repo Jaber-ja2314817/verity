@@ -33,7 +33,7 @@ from .ingest import PROMPTS_DIR
 if TYPE_CHECKING:
     from .orchestrator import Deps
 
-VERSION = 3  # raise it when a code change (not a prompt or a setting) changes results
+VERSION = 4  # raise it when a code change (not a prompt or a setting) changes results
 EXTRACTION_HOURS = 24
 QUOTE_MARKS = str.maketrans({"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'"})
 
