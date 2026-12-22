@@ -5,6 +5,8 @@ checks and API keys. Paid plans are optional and off until Paddle is configured.
 
 Accounts are on wherever they can be kept: with `DATABASE_URL` set, or on any server whose disk is
 not lost (so not on Vercel without a database). `ACCOUNTS_ENABLED=true` or `false` overrides that.
+Verity can't tell whether a container's disk is kept: without `DATABASE_URL`, keep `/data` on a volume
+or set `ACCOUNTS_ENABLED=false`.
 
 ## Plans
 
@@ -126,4 +128,6 @@ privacy policy and a refund policy; Paddle checks for them when it approves your
   way cannot undo a reset.
 - An account can be deleted once its plan is cancelled and none of its checks is running. That deletes
   its checks (their share links stop working), API keys and sessions, and the rest of a paid period is
-  lost. Usage counts stay under a random id. Paddle keeps the payment records it has to keep.
+  lost. What stays, without the email address: usage counts and, for a paid plan, the subscription (the
+  account's random id, Paddle's subscription and customer ids, the plan, its state and dates), so that a
+  late charge can still be traced. Paddle keeps the payment records it has to keep.

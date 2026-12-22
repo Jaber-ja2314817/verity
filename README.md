@@ -164,7 +164,9 @@ Every other setting has a default (see `.env.example`). After deploying, `/api/h
 both models.
 
 **Docker (any container host).** `docker build -t verity .` builds one image with the frontend and
-backend. It listens on `$PORT` (default 8000) and needs the same 4 variables. `deploy/` also has
+backend. It listens on `$PORT` (default 8000) and needs the first 4 variables above. Set
+`DATABASE_URL` too, or keep `/data` on a volume. Otherwise a new container starts without the old
+checks and accounts; in that case set `ACCOUNTS_ENABLED=false`. `deploy/` also has
 scripts for a Nebius AI Cloud Serverless Endpoint, which the live demo does not use.
 
 ## Limitations

@@ -11,6 +11,8 @@ eval/results/*.json
 !eval/results/latest.json
 backend/app/static/
 eval/results/run_*.jsonl
+# One person's answers, saved by the labelling page. They must not see each other's.
+labels_*.json
 .vercel/
 backend/eval/
 .env*

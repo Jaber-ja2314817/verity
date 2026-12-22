@@ -69,8 +69,8 @@ A claim that goes to the news provider makes up to `NEWS_QUERIES_PER_CLAIM` news
 - The provider is down, out of quota, refuses the key, is too busy, or none of the articles it
   found can be read: the claim uses normal web search. A news outage never fails a check.
 
-Each claim card says which search was used and how many independent outlets have a verified
-quote. Stored checks record it as `search: "web" | "news" | "mixed"`.
+A claim card says when news search was used, alone or topped up by web search, and how many
+independent outlets have a verified quote. Without that line the claim used web search only. Stored checks record it as `search: "web" | "news" | "mixed"`.
 
 ## Quotes and sources
 

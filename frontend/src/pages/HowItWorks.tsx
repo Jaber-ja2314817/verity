@@ -159,11 +159,12 @@ export default function HowItWorks() {
         <section>
           <h2 className="font-serif text-2xl tracking-tight">Quotes are checked by code</h2>
           <p className="mt-3 leading-relaxed text-muted">
-            Language models sometimes invent quotes. So the model must copy a sentence of at least
-            six words from the source exactly, and Verity then searches the page text for it,
-            ignoring only case, spacing and punctuation. If it isn't there, the quote is thrown out
-            and never reaches the jury. Discarded and irrelevant sources stay visible, collapsed
-            under each claim, so you can see what was set aside.
+            Language models sometimes invent quotes. So the model must copy a sentence from the
+            source. Code then looks for it in the page text and shows the page's own words, so a
+            small copying slip never reaches you. If no passage matches closely enough, or a number
+            or a "not" differs, the quote is thrown out and never reaches the jury. Discarded and
+            irrelevant sources stay visible, collapsed under each claim, so you can see what was set
+            aside.
           </p>
         </section>
         <section>
@@ -218,7 +219,8 @@ export default function HowItWorks() {
               first characters and a hash. A cookie keeps you signed in. Anyone who has the link to a check can
               open it, but a check made with an API key opens only for you. Deleting your account also deletes
               its checks and API keys.
-              {billing && " For a paid plan, Verity also keeps its state and dates. Paddle handles the payment, so Verity never sees your card."}
+              {billing &&
+                " For a paid plan, Verity also stores its state, its dates and Paddle's customer number. These stay after you delete your account, without your email address. Paddle handles the payment, so Verity never sees your card."}
             </p>
           </section>
         )}
