@@ -18,7 +18,7 @@ from app.schemas import (
     PlannedQuery,
     QueryPlan,
     SourceAssessment,
-    Verdict,
+    VerdictAnswer,
 )
 from app.search import SearchUnavailable
 from app.store import Store
@@ -79,8 +79,11 @@ def assess(*items: tuple[int, str, str]) -> EvidenceAssessment:
     )
 
 
-def verdict(label: str, conf: int = 80, cited=(1,), missing=()) -> Verdict:
-    return Verdict(
+def verdict(label: str, conf: int = 80, cited=(1,), missing=()) -> VerdictAnswer:
+    return VerdictAnswer(
+        words="supported",
+        reader_concludes="r",
+        left_out="",
         label=label,
         confidence=conf,
         explanation=f"{label} because",

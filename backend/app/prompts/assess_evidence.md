@@ -15,12 +15,18 @@ For each source:
 - quote: ONE full sentence copied EXACTLY, word for word, from that source, that states the
   source's own position on the claim (prefer the sentence with the key fact, number or date).
   Never paraphrase, fix typos, change numbers, or run a quote across "[...]". "" if irrelevant.
+- context: a claim can be true word for word and still leave a wrong impression. If the source
+  also says something that the claim leaves out and that changes what a reader would conclude
+  from it (what the figure really measures, the per-person or the total figure, the longer trend,
+  the real cause, who did it before, a correction, a newer figure), copy that ONE full sentence
+  EXACTLY, in the same way as the quote. "" if there is nothing like that: most sources have none.
 - note: max 20 words: what the source itself concludes, in your words.
 - stance, for the claim EXACTLY as worded (its numbers, dates, names and scope):
   - "supports": according to the source, the claim is true.
   - "refutes": according to the source, the claim is false, or the source gives a different
     number, date, name or place (claim "opened in 1931", source "opened in 1937" -> refutes).
-  - "mixed": the source itself gives evidence both ways, or says the claim is partly true.
+  - "mixed": the source itself gives evidence both ways, or says the claim is partly true, or
+    only has a context sentence. Use that sentence as the quote then.
   - "irrelevant": the source says nothing about the claim's fact. A source that rebuts a
     different claim on the same topic (e.g. who or why, when the claim is about when) is
     irrelevant.

@@ -1,7 +1,7 @@
 // Mirrors backend/app/schemas.py. Keep in sync.
 export type Label = "TRUE" | "FALSE" | "MISLEADING" | "UNVERIFIED";
 export type Stance = "supports" | "refutes" | "mixed" | "irrelevant";
-export type Intent = "neutral" | "support" | "refute";
+export type Intent = "neutral" | "support" | "refute" | "context";
 export type Reliability = "high" | "medium" | "low" | "unknown";
 export type SearchMode = "auto" | "news" | "web";
 export type SearchRoute = "web" | "news" | "mixed";
@@ -44,6 +44,7 @@ export interface Evidence {
   quote: string;
   quote_verified: boolean;
   note: string;
+  context?: string; // a second verified quote: what the claim leaves out; "" or missing: none
 }
 
 export interface JuryResult {

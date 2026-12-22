@@ -45,7 +45,7 @@ const STAGES: Stage[] = [
     n: "03",
     title: "Plan searches",
     model: "fast",
-    body: "Three queries per claim: one neutral, one looking for support, one looking for debunks, so the search isn't one-sided.",
+    body: "Three queries per claim: one neutral, one looking for debunks, and one for what the claim leaves out, such as the rate per person or a newer figure.",
   },
   {
     n: "04",
@@ -57,14 +57,14 @@ const STAGES: Stage[] = [
     n: "05",
     title: "Check evidence",
     model: "fast",
-    body: "Every source is marked as supporting, refuting, mixed or irrelevant, and the model copies the one sentence that matters, word for word. Code then confirms the sentence really is on the page. If it isn't, it's discarded.",
+    body: "Every source is marked as supporting, refuting, mixed or irrelevant, and the model copies the one sentence that matters, word for word, plus a second one if the page says something the claim leaves out. Code then confirms that each sentence really is on the page. If it isn't, it's discarded.",
     highlight: true,
   },
   {
     n: "06",
     title: "Two-model jury",
     model: "judge",
-    body: "The fast model drafts a verdict while the judge model rules on the same verified quotes, in parallel, without seeing the draft. Code drops any citation that isn't verified evidence; True or False with no valid citation becomes Unverified.",
+    body: "The fast model drafts a verdict while the judge model rules on the same verified quotes, in parallel, without seeing the draft. Before choosing a label, each model notes whether the words are right, what a reader would conclude, and what is left out. Code drops any citation that isn't verified evidence; True or False with no valid citation becomes Unverified.",
     highlight: true,
   },
   {
@@ -82,7 +82,7 @@ const READING: { term: string; body: string }[] = [
   },
   {
     term: "Misleading",
-    body: "Partly true, but exaggerated, outdated or missing context that changes the conclusion. Not used for harmless technicalities.",
+    body: "The words are true or partly true, but the claim exaggerates, is outdated or leaves out something that changes what a reader would conclude. Not used for harmless technicalities.",
   },
   {
     term: "Unverified",

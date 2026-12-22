@@ -5,7 +5,7 @@ import {
   reliabilityBadge,
   type UsableStance,
 } from "../lib/evidence";
-import type { Evidence } from "../types";
+import type { Evidence, Label } from "../types";
 
 const STANCE: Record<UsableStance, { title: string; dot: string; text: string }> = {
   supports: { title: "Supports the claim", dot: "bg-v-true", text: "text-v-true" },
@@ -147,7 +147,23 @@ function SetAside({ unverified, irrelevant }: { unverified: Evidence[]; irreleva
   );
 }
 
-export default function SourceList({ evidence, cited }: { evidence: Evidence[]; cited: number[] }) {
+/** Only for quotes that code found on the page. */
+function Quote({ text }: { text: string }) {
+  return (
+    <blockquote className="mt-2 border-l-2 border-accent pl-3 font-serif text-[15px] leading-relaxed italic">
+      “{text}”
+      <span className="sr-only"> (verified on the page)</span>
+    </blockquote>
+  );
+}
+
+interface SourceListProps {
+  evidence: Evidence[];
+  cited: number[];
+  label: Label;
+}
+
+export default function SourceList({ evidence, cited, label }: SourceListProps) {
   const view = organizeEvidence(evidence, cited);
   const citedSet = new Set(cited);
   const headingId = useId();
@@ -192,10 +208,13 @@ export default function SourceList({ evidence, cited }: { evidence: Evidence[]; 
                       <li key={e.source.id} className="min-w-0">
                         <SourceMeta e={e} cited={citedSet.has(e.source.id)} />
                         <SourceLink e={e} className="mt-1 block font-medium" />
-                        <blockquote className="mt-2 border-l-2 border-accent pl-3 font-serif text-[15px] leading-relaxed italic">
-                          “{e.quote}”
-                          <span className="sr-only"> (verified on the page)</span>
-                        </blockquote>
+                        <Quote text={e.quote} />
+                        {label === "MISLEADING" && e.context && (
+                          <>
+                            <p className="mt-2 text-xs text-muted">The same page also says:</p>
+                            <Quote text={e.context} />
+                          </>
+                        )}
                         {e.note && <p className="mt-1 text-xs text-muted">{e.note}</p>}
                       </li>
                     ))}

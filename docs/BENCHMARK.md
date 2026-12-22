@@ -42,6 +42,16 @@ If it stops, it prints the command to continue. `--resume eval/results/run_....j
 
 Other options: `--no-stages` leaves out the evidence page run (about half the model cost). `--reuse-searches` takes searches of the last hours from the cache to save credits while you work on prompts. `--modes jury` runs one mode. `--search news` or `auto` includes news search. `--claims my.jsonl` runs your own file. All results of the last four are for you only and are not published.
 
+## Practice claims
+
+`eval/practice/claims_practice.jsonl` has 48 claims for working on prompts: 18 misleading, 12 true, 10 unverified and 8 false. They share no topic with the three sets above. **Change prompts with these, never with the benchmark claims**, or the score only shows that Verity knows the test. A second AI labeller gave the same label without seeing the first; no person has checked them.
+
+```bash
+.venv/bin/python scripts/run_eval.py --claims eval/practice/claims_practice.jsonl --reuse-searches --no-stages
+```
+
+The first run costs about 144 credits. A run in the next hours takes the same searches from the cache, as long as the planned queries stay the same. Results of this file are never published.
+
 ## Publish
 
 A set is published when its run is complete: every claim, both modes, fresh web searches, at most 5% of the claims failed. The command then writes the set into `eval/results/latest.json` and `latest.md`, says so, and leaves the other sets as they are. To show it on the site, commit both files and deploy. Never edit them by hand, and publish the numbers whatever they are.

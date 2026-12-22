@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from ..schemas import Evidence, Verdict
+from ..schemas import Evidence, Verdict, VerdictAnswer
 from ..trace import Trace
 from .ingest import defuse, load_prompt, render, system_prompt
 
@@ -26,7 +26,10 @@ def _evidence_line(e: Evidence) -> str:
         meta.append(f"published {s.published_date}")
     title = defuse(" ".join(s.title.split())[:TITLE_CHARS].translate(DOUBLE_QUOTES))
     quote = defuse(e.quote.translate(DOUBLE_QUOTES))
-    return f'[{" | ".join(meta)}] {title}\n  "{quote}" ({defuse(e.note)})'
+    line = f'[{" | ".join(meta)}] {title}\n  "{quote}" ({defuse(e.note)})'
+    if e.context:
+        line += f'\n  the same source also says: "{defuse(e.context.translate(DOUBLE_QUOTES))}"'
+    return line
 
 
 def render_evidence(evidence: list[Evidence]) -> str:
@@ -74,7 +77,7 @@ async def verdict(
     step: str,
 ) -> Verdict:
     """Same prompt for the FAST draft and the independent JUDGE jury; post-checked."""
-    v = await deps.llm.structured(
+    answer = await deps.llm.structured(
         trace=trace,
         step=step,
         model=model,
@@ -87,6 +90,6 @@ async def verdict(
                 "evidence": render_evidence(evidence),
             },
         ),
-        schema=Verdict,
+        schema=VerdictAnswer,
     )
-    return post_check(v, evidence)
+    return post_check(answer.verdict(), evidence)

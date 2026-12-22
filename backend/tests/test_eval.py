@@ -23,7 +23,7 @@ from app.schemas import (  # noqa: E402
     PlannedQuery,
     QueryPlan,
     SourceAssessment,
-    Verdict,
+    VerdictAnswer,
 )
 from app.search import IngestError, Search  # noqa: E402
 from app.store import Store  # noqa: E402
@@ -51,8 +51,10 @@ def deps(tmp_path, fake_llm: FakeLLM) -> Deps:
 
 
 def v(label, ids=(1,), queries=()):
-    return Verdict(label=label, confidence=80, explanation="e", cited_source_ids=list(ids),
-                   missing_evidence_queries=list(queries))  # fmt: skip
+    return VerdictAnswer(
+        words="supported", reader_concludes="r", left_out="", label=label, confidence=80,
+        explanation="e", cited_source_ids=list(ids), missing_evidence_queries=list(queries),
+    )  # fmt: skip
 
 
 def assessment(stance="supports", source_id=1):
@@ -293,6 +295,16 @@ def test_the_repo_claim_files_are_valid():
     claims = cl.load_sets(cl.SETS)
     assert {c["set"] for c in claims} == set(cl.SETS)
     assert all(c["evidence_url"].startswith("https://") for c in claims)
+
+
+def test_practice_claims_are_not_benchmark_claims():
+    """Prompts are tuned on them, so a shared claim or page would inflate the score."""
+    path = cl.EVAL_DIR / "practice" / "claims_practice.jsonl"
+    practice = cl.load_sets({"practice": path})
+    benchmark = cl.load_sets(cl.SETS)
+    for key in ("id", "claim", "evidence_url"):
+        assert not {c[key] for c in practice} & {c[key] for c in benchmark}
+    assert "practice" not in cl.SETS  # so its results are never published
 
 
 @pytest.mark.parametrize(

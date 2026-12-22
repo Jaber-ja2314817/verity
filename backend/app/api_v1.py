@@ -66,6 +66,11 @@ class V1Source(BaseModel):
     reliability: Reliability = "unknown"
     stance: Stance
     quote: str = Field(description="Sentence copied word for word from the source (verified)")
+    context: str = Field(
+        default="",
+        description="A second verified sentence from the same source with what the claim leaves "
+        "out, or empty",
+    )
     cited: bool = Field(description="The verdict relied on this source")
 
 
@@ -165,6 +170,7 @@ def to_v1(record: CheckRecord) -> V1Check:
                         reliability=e.source.reliability,
                         stance=e.stance,
                         quote=e.quote,
+                        context=e.context,
                         cited=e.source.id in cited,
                     )
                     for e in usable(c.evidence)

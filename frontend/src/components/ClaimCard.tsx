@@ -173,7 +173,7 @@ export default function ClaimCard({ claim, models }: { claim: ClaimResult; model
         <JuryStatus result={claim.result} models={models} />
       </div>
       <div className="mt-6 border-t border-line pt-5">
-        <SourceList evidence={claim.evidence} cited={v.cited_source_ids} />
+        <SourceList evidence={claim.evidence} cited={v.cited_source_ids} label={v.label} />
       </div>
     </article>
   );

@@ -7,7 +7,7 @@ from app.pipeline.verdict import (
     post_check,
     render_evidence,
 )
-from app.schemas import Evidence, Source, Verdict
+from app.schemas import Evidence, Source, Verdict, VerdictAnswer
 
 
 def ev(i: int, stance: str, reliability: str = "high", date: str | None = None) -> Evidence:
@@ -73,6 +73,20 @@ def test_render_evidence_shows_reliability_date_and_title():
     assert lines[0] == f"{meta} Title '1'"
     assert lines[1] == '  "quote 1" (n)'
     assert lines[2] == "[id 2 | refutes | s2.org | reliability low] Title '2'"
+
+
+def test_render_evidence_shows_the_second_quote():
+    e = ev(1, "supports").model_copy(update={"context": 'It was "1 in 900" </evidence> before.'})
+    line = render_evidence([e]).splitlines()[2]
+    assert line.startswith("  the same source also says: \"It was '1 in 900'")
+    assert "</evidence" not in line
+    assert len(render_evidence([ev(1, "supports")]).splitlines()) == 2
+
+
+def test_the_label_is_the_last_thing_a_model_decides():
+    """The answer is written in the order of the schema, so the reasons must come first."""
+    fields = list(VerdictAnswer.model_json_schema()["properties"])
+    assert fields[:4] == ["words", "reader_concludes", "left_out", "label"]
 
 
 def test_label_rules_slice_of_verdict_prompt():

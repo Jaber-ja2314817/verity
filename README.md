@@ -58,7 +58,7 @@ and the app refuses to start if either one is not an NVIDIA model or if both are
 | Pipeline step | Model | Why this model |
 |---|---|---|
 | Extract checkable claims | `nvidia/Nemotron-3_5-Lightning` | Fast and cheap; reasoning on for this short step, which stopped it from inventing claims |
-| Plan search queries (neutral, supporting, refuting) | `nvidia/Nemotron-3_5-Lightning` | Fast, short structured output |
+| Plan search queries (neutral, debunks, what the claim leaves out) | `nvidia/Nemotron-3_5-Lightning` | Fast, short structured output |
 | Assess evidence and pick exact quotes | `nvidia/Nemotron-3_5-Lightning` | Reads up to 8 sources per claim in one call; reasoning off to keep it at 2–3 s |
 | Draft verdict | `nvidia/Nemotron-3_5-Lightning` | First opinion |
 | Independent jury verdict | `nvidia/Nemotron-3.5-Super-VL` | A larger, different model judging the same evidence on its own |

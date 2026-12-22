@@ -123,12 +123,16 @@ async def assess_evidence(
             continue
         # in a thread: a hostile page can make this take a second
         quote = await asyncio.to_thread(find_quote, item.quote, source.content)
+        context = await asyncio.to_thread(find_quote, item.context, source.content)
+        if quote is None and item.stance == "mixed":
+            quote = context  # a page that only adds something: that sentence is its quote
         seen[source.id] = Evidence(
             source=source,
             stance=item.stance,
             quote=quote or item.quote,  # unverified quotes are kept for the trace only
             quote_verified=quote is not None,
             note=item.note,
+            context=context if context and context != quote else "",
         )
     for source in sources:
         if source.id not in seen:

@@ -3,7 +3,7 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from ..schemas import Evidence, JuryResult, Source, Verdict
+from ..schemas import Evidence, JuryResult, Source, Verdict, VerdictAnswer
 from ..trace import Trace, mark_degraded
 from .evidence import assess_evidence, find_sources, usable
 from .ingest import defuse, load_prompt, render, system_prompt
@@ -168,12 +168,12 @@ async def final_ruling(
             "language": language,
         },
     )
-    v = await deps.llm.structured(
+    answer = await deps.llm.structured(
         trace=trace,
         step=f"final_ruling[claim {claim_id}]",
         model=deps.settings.model_judge,
         system=system_prompt(deps.today()),
         user=f"{user}\n{render(_label_rules(), {'language': language})}",
-        schema=Verdict,
+        schema=VerdictAnswer,
     )
-    return post_check(v, good)
+    return post_check(answer.verdict(), good)

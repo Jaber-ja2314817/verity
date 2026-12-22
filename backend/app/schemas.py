@@ -6,7 +6,7 @@ from .jsonutil import whole_text
 
 Label = Literal["TRUE", "FALSE", "MISLEADING", "UNVERIFIED"]
 Stance = Literal["supports", "refutes", "mixed", "irrelevant"]
-Intent = Literal["neutral", "support", "refute"]
+Intent = Literal["neutral", "support", "refute", "context"]
 Reliability = Literal["high", "medium", "low", "unknown"]
 SearchMode = Literal["auto", "news", "web"]
 SearchRoute = Literal["web", "news", "mixed"]
@@ -31,6 +31,10 @@ class PlannedQuery(BaseModel):
 
 
 class QueryPlan(BaseModel):
+    expert_would_add: str = Field(
+        default="",
+        description="What an expert on the subject would add to the claim at once, max 15 words",
+    )
     queries: list[PlannedQuery]
     time_sensitive: bool = Field(
         default=False,
@@ -51,6 +55,11 @@ class SourceAssessment(BaseModel):
         description="One sentence copied word for word from the source that states its own "
         "position on the claim, or empty if irrelevant"
     )
+    context: str = Field(
+        default="",
+        description="A second sentence copied word for word from the source: what the claim "
+        "leaves out and what would change a reader's conclusion. Empty if there is none",
+    )
     note: str = Field(description="Max 20 words: what the source itself concludes on the claim")
     stance: Stance = Field(description="What the source itself asserts about the claim as worded")
 
@@ -68,6 +77,28 @@ class Verdict(BaseModel):
         default_factory=list,
         description="Up to 2 search queries that would settle the claim, if evidence is weak",
     )
+
+
+class ClaimReading(BaseModel):
+    """What a model writes down before it chooses a label, so that the label follows from it."""
+
+    words: Literal["supported", "partly_supported", "contradicted", "not_settled"] = Field(
+        description="Whether reliable sources support what the claim says, word for word"
+    )
+    reader_concludes: str = Field(
+        description="What an ordinary reader takes away from the claim, max 20 words"
+    )
+    left_out: str = Field(
+        description="The fact in the evidence that would surprise someone who knows only the "
+        "claim and would change that conclusion, max 30 words. Empty if there is none"
+    )
+
+
+class VerdictAnswer(Verdict, ClaimReading):
+    """What the model fills in. Pydantic puts the fields of ClaimReading first."""
+
+    def verdict(self) -> Verdict:
+        return Verdict(**self.model_dump(include=set(Verdict.model_fields)))
 
 
 # ---- Internal / API ----
@@ -88,6 +119,7 @@ class Evidence(BaseModel):
     quote: str
     quote_verified: bool
     note: str
+    context: str = ""  # a second verified quote: what the claim leaves out
 
 
 class JuryResult(BaseModel):

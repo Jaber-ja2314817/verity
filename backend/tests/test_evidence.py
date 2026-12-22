@@ -59,6 +59,30 @@ async def test_near_miss_quote_is_replaced_by_source_text(fake_llm, trace):
     assert discarded_count(ev) == 1
 
 
+async def test_a_second_quote_is_kept_only_when_it_is_on_the_page(fake_llm, trace):
+    page = (
+        "The city counted 40 burglaries in 2024 and 56 burglaries in 2025. "
+        "Ten years earlier there were more than 900 burglaries in a single year."
+    )
+    quote, context = page.split(". ")[0] + ".", page.split(". ")[1]
+
+    def two(i, stance, quote, context):
+        return SourceAssessment(source_id=i, stance=stance, quote=quote, context=context, note="n")
+
+    fake_llm.queue("a", EvidenceAssessment(items=[
+        two(1, "supports", quote, context),
+        two(2, "supports", quote, "Ten years earlier there were more than 100 burglaries a year."),
+        two(3, "supports", quote, quote),
+        two(4, "mixed", "", context),
+        two(5, "supports", "", context),
+    ]))  # fmt: skip
+    sources = [src(i, page) for i in range(1, 6)]
+    ev = await assess_evidence("Burglaries rose by 40%.", sources, deps(fake_llm), trace, "a")
+    assert [e.context for e in ev] == [context, "", "", "", context]
+    assert ev[3].quote == context and ev[3].quote_verified  # a page that only adds something
+    assert not ev[4].quote_verified  # it says "supports", so it needs a quote for that
+
+
 def evidence(i: int, stance: str, quote: str, reliability: str = "unknown", ok=True) -> Evidence:
     return Evidence(
         source=src(i, reliability=reliability), stance=stance, quote=quote, quote_verified=ok,
