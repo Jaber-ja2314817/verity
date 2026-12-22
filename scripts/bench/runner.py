@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from app.config import Settings
 from app.events import EventBus
@@ -89,9 +90,15 @@ def make_deps(settings: Settings) -> Deps:
 
 
 def is_own_test_set(url: str) -> bool:
-    """The claims and their labels are public on GitHub. A copy of them found by the search
-    would hand the pipeline our own answers."""
-    return "github" in url and "/eval/" in url and "claims" in url
+    """The claims, their labels and second opinions on them are public on GitHub, also in tests,
+    documents and commits. Found by the search, they would hand the pipeline our own answers. So
+    no page of this repository or of a copy with the same name may be a source, and neither may
+    the website, which shows checked claims."""
+    parts = urlsplit(url.lower())
+    host = parts.hostname or ""
+    if "github" in host:
+        return "verity" in parts.path.split("/")
+    return host.startswith("verity") and host.endswith(".vercel.app")
 
 
 class CountedSearch:

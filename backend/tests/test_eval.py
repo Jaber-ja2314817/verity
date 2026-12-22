@@ -219,8 +219,26 @@ async def test_gold_page_costs_a_fifth_of_a_credit(deps, fake_llm):
     assert r["billed_credits"] == 0.2 and r["searches"] == 0
 
 
+@pytest.mark.parametrize(
+    "url, own",
+    [
+        ("https://github.com/someone/verity/blob/main/eval/claims_tough.jsonl", True),
+        ("https://raw.githubusercontent.com/x/Verity/Dev/eval/labeling/ai_check.jsonl", True),
+        ("https://github.com/x/verity/commit/de8aa8a", True),
+        ("https://github.com/x/verity", True),
+        ("https://verity-three.vercel.app/check/abc", True),
+        ("https://github.com/x/verity-tools/blob/main/README.md", False),
+        ("https://example.com/verity/eval/claims.jsonl", False),
+        ("https://www.verity.com/news", False),
+        ("not a url", False),
+    ],
+)
+def test_which_pages_are_our_own(url, own):
+    assert runner.is_own_test_set(url) is own
+
+
 async def test_our_own_test_set_is_never_a_source(deps, fake_llm):
-    url = "https://github.com/someone/verity/blob/main/eval/claims_tough.jsonl"
+    url = "https://github.com/someone/verity/blob/main/eval/labeling/ai_check.jsonl"
     deps.search = Search("t", deps.store, client=FakeTavily(url))
     queue_plan(fake_llm)
     [r] = await runner.evaluate(ITEM, "search", ["single"], deps)
@@ -455,6 +473,25 @@ def test_a_stopped_run_continues(bench_dir, fake_llm, capsys):
     latest = json.loads((bench_dir / "results" / "latest.json").read_text())
     assert latest["sets"]["tough"]["single"]["n"] == 2
     assert latest["sets"]["tough"]["single"]["errors"] == 0
+
+
+def test_a_run_that_was_killed_while_writing_continues(bench_dir, fake_llm, capsys):
+    queue_claims(fake_llm, "TRUE", "FALSE")
+    assert cli.main(ARGS) == 0
+    path = run_file(bench_dir)
+    whole = path.read_text()
+    lines = whole.splitlines(keepends=True)
+    path.write_text("".join(lines[:-2]) + lines[-2][:40])  # both results of a claim are lost
+    calls = len(fake_llm.calls)
+    queue_claims(fake_llm, "FALSE")
+    assert cli.main([*ARGS, "--resume", str(path)]) == 0
+    assert "Published tough" in capsys.readouterr().out and len(fake_llm.calls) > calls
+    assert len(runfile.read_jsonl(path)) == len(lines)
+    # Only the end of the last line is missing: nothing is lost and nothing runs again.
+    path.write_text(path.read_text().rstrip("\n"))
+    calls = len(fake_llm.calls)
+    assert cli.main([*ARGS, "--resume", str(path)]) == 0
+    assert len(fake_llm.calls) == calls and path.read_text().endswith("}\n")
 
 
 @pytest.mark.parametrize(

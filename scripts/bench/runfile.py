@@ -100,8 +100,23 @@ def append(path: Path, record: dict[str, Any]) -> None:
         f.write(json.dumps(record) + "\n")
 
 
+def _drop_half_line(path: Path) -> None:
+    """A run that was killed while it wrote a result leaves half a line. That part runs again."""
+    text = path.read_text(encoding="utf-8")
+    if text.endswith("\n"):
+        return
+    whole, _, last = text.rpartition("\n")
+    try:
+        json.loads(last)
+    except ValueError:
+        path.write_text(whole + "\n" if whole else "", encoding="utf-8")
+    else:
+        path.write_text(text + "\n", encoding="utf-8")
+
+
 def load(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The header and every result line, failed and repeated ones included."""
+    _drop_half_line(path)
     lines = read_jsonl(path)
     if not lines or "header" not in lines[0]:
         raise ValueError(f"{path.name} has no header line: an older version made it")
