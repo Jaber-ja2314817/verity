@@ -44,6 +44,10 @@ On the tough set only the jury was right on 21 claims and only the single model 
 the 19 claims the jury got wrong there, 5 were lost in the search and 14 in the judging. The most
 common mistake, 8 of the 19, was to call a misleading claim true.
 
+`scripts/run_eval.py` sends labelled claims, each with an evidence link, through the full pipeline and
+compares one model (the Lightning draft) with the two-model jury. It also scores each stage, so that a
+wrong verdict can be put down to search, reading or judging.
+
 The labels were written by one person with AI help. Two people have not checked them yet, so these
 numbers can still change. Method and intervals: [docs/BENCHMARK.md](docs/BENCHMARK.md) and
 [eval/results/latest.md](eval/results/latest.md).
@@ -130,25 +134,6 @@ flowchart TD
   counted in the database, so they hold however many servers are running.
 - Storage: Postgres when `DATABASE_URL` is set, else a local SQLite file. Both run the same queries
   and the same tests.
-
-## Benchmark
-
-`scripts/run_eval.py` sends labeled claims through the full pipeline and compares a single model (the
-Lightning draft) with the two-model jury. There are three sets, each claim with an evidence link:
-
-| Set | Claims | What is in it |
-|---|---|---|
-| core | 46 | Plain facts and recent news, `TRUE` or `FALSE` |
-| hard | 24 | Common myths, exact numbers and near misses, `TRUE` or `FALSE` |
-| tough | 76 | All four labels: missing context, cause and effect, scope, several facts in one claim, open questions |
-
-The only published result so far is core, from November 2026: the jury got all 46 right and the single
-model 44, counting `MISLEADING` as right for a `FALSE` claim. That set is too easy to show whether a change helps, which is why the other two exist; **they have not been run yet**.
-Runs from now on also score each stage, so that a wrong verdict can be put down to search, reading or
-judging. [docs/BENCHMARK.md](docs/BENCHMARK.md) has the commands, the cost and the scoring rules.
-
-Limits of this method: the sets are small, search results change over time, and one person wrote the
-labels with AI help. [Two people still have to check them](eval/labeling/README.md).
 
 ## Run locally
 

@@ -71,7 +71,7 @@ const STAGES: Stage[] = [
     n: "07",
     title: "Debate if needed",
     model: "judge",
-    body: "If both reach the same label, that's the verdict, with their average confidence. If not, Verity searches for the evidence they said was missing, verifies it the same way, and the judge makes the final ruling from both opinions and all the evidence. If both say Unverified, Verity also searches once more before giving up.",
+    body: "If both reach the same label, that's the verdict, with their average confidence. If not, Verity searches for any evidence they said was missing, verifies it the same way, and the judge makes the final ruling from both opinions and all the evidence. If both say Unverified, Verity also searches once more before giving up.",
   },
 ];
 

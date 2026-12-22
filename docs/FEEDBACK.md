@@ -59,6 +59,16 @@ and uses only NVIDIA Nemotron models: `nvidia/Nemotron-3_5-Lightning`, with
 - 2026-12-22, both models: a claim that is true word for word but leaves out what matters is often
   called TRUE (jury: 8 of 17 such claims, Lightning alone: 12 of 17), although the prompt describes
   exactly this case.
+- 2026-12-22, both models, same problem: a longer description of "misleading" was not enough. What
+  helped was the order of the fields in the forced tool call. The model first writes whether the
+  words hold, what a reader would conclude and which fact is left out, and only then the label. On
+  the same saved evidence for 15 misleading practice claims the jury went from 3 right to 10 to 12.
+- 2026-12-22, Super VL, reasoning on: it often excused a misleading claim because its wording is
+  narrow ("the claim only states ..."). Saying in the prompt that narrow wording is no excuse, and
+  asking for "the one fact that would surprise someone who knows only the claim", helped.
+- 2026-12-22, Lightning, reasoning off: it copied the example from the prompt for search queries into
+  the queries for other claims (a query about burglaries for a claim about road deaths). Without an
+  example, and with a field for its own thought before the queries, it stopped.
 - 2026-10-17, Lightning, reasoning on (the default): reasoning for an 8-source evidence prompt used
   about 3,600–4,100 of 4,096 output tokens before the forced `submit` tool call, so calls were often
   cut off (`finish_reason=length`). `enable_thinking: false` fixed it: 455 tokens and 1.8 s instead

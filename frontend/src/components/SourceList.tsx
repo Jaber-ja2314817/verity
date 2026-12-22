@@ -209,7 +209,7 @@ export default function SourceList({ evidence, cited, label }: SourceListProps) 
                         <SourceMeta e={e} cited={citedSet.has(e.source.id)} />
                         <SourceLink e={e} className="mt-1 block font-medium" />
                         <Quote text={e.quote} />
-                        {label === "MISLEADING" && e.context && (
+                        {label === "MISLEADING" && citedSet.has(e.source.id) && e.context && (
                           <>
                             <p className="mt-2 text-xs text-muted">The same page also says:</p>
                             <Quote text={e.context} />
