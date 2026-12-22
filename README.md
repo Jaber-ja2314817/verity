@@ -152,7 +152,7 @@ labels with AI help. [Two people still have to check them](eval/labeling/README.
 
 ## Run locally
 
-Prerequisites: Python 3.12, Node.js 22+, a Nebius Token Factory API key and a Tavily API key.
+Prerequisites: Python 3.12, Node.js 22.12+, a Nebius Token Factory API key and a Tavily API key.
 
 ```bash
 cp .env.example .env    # then put NEBIUS_API_KEY and TAVILY_API_KEY in .env
@@ -160,6 +160,37 @@ make install            # Python venv + backend deps + frontend deps
 make dev                # backend on :8000, frontend on http://localhost:5173
 make test               # pytest + ruff + TypeScript + Vitest
 ```
+
+### On Windows
+
+Windows has no `make`, so run the commands behind it. In PowerShell, from the repo root, once:
+
+```powershell
+if (!(Test-Path .env)) { Copy-Item .env.example .env }    # then put both keys in .env
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements-dev.txt
+cd frontend
+npm.cmd ci
+cd ..
+```
+
+To start it, open two PowerShell windows in the repo root. The backend:
+
+```powershell
+cd backend
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --env-file ../.env
+```
+
+The website, on http://localhost:5173:
+
+```powershell
+cd frontend
+npm.cmd run dev
+```
+
+`npm.cmd` instead of `npm`, because PowerShell often blocks the `npm` script.
+
+### Tests and checks
 
 Set `TEST_DATABASE_URL` to a Postgres server to run the database tests on it as well (each test uses a
 schema of its own and removes it). CI does this on every push.
