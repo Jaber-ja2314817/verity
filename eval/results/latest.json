@@ -1,35 +1,821 @@
 {
-  "single": {
-    "n": 46,
-    "errors": 0,
-    "correct": 44,
-    "abstained": 0,
-    "accuracy": 0.9565,
-    "abstain_rate": 0.0,
-    "accuracy_when_answered": 0.9565,
-    "avg_cost_usd": 0.000705,
-    "avg_time_s": 8.363696
-  },
-  "jury": {
-    "n": 46,
-    "errors": 0,
-    "correct": 46,
-    "abstained": 0,
-    "accuracy": 1.0,
-    "abstain_rate": 0.0,
-    "accuracy_when_answered": 1.0,
-    "avg_cost_usd": 0.004111,
-    "avg_time_s": 9.072391,
-    "agreement_rate": 0.9565,
-    "debate_rate": 0.0
-  },
-  "n": 46,
-  "claims_total": 46,
-  "date": "2026-11-03",
-  "models": {
-    "fast": "nvidia/Nemotron-3_5-Lightning",
-    "judge": "nvidia/Nemotron-3-Ultra-550b-a55b"
-  },
-  "rule": "A prediction is correct when it matches the label (TRUE->TRUE, FALSE->FALSE). MISLEADING counts as correct for FALSE claims. UNVERIFIED is an abstention and counts as not correct in accuracy; 'accuracy when answered' leaves abstentions out.",
-  "description": "46 human-labeled claims (half TRUE, half FALSE) across science, health, history, geography and technology. Both modes judge the same sources and verified quotes: the single mode uses only the fast model's verdict, the jury adds an independent Nemotron Ultra verdict and a debate round when they disagree. MISLEADING counts as correct for FALSE claims; UNVERIFIED is an abstention."
+  "version": 2,
+  "rule": "Exact: the verdict must be the label. Lenient: MISLEADING also counts as correct for a claim labeled FALSE (the rule of the first published result). FALSE for a MISLEADING claim is wrong in both. UNVERIFIED is correct for a claim labeled UNVERIFIED and an abstention, counted as wrong, for any other claim.",
+  "headline": "tough",
+  "sets": {
+    "core": {
+      "date": "2026-12-22",
+      "models": {
+        "fast": "nvidia/Nemotron-3_5-Lightning",
+        "judge": "nvidia/Nemotron-3.5-Super-VL"
+      },
+      "n": 46,
+      "claims_total": 46,
+      "labels": {
+        "total": 46,
+        "checked_by_two": 0,
+        "one_person": 46,
+        "two_people_agree": 0,
+        "decided_after_dispute": 0
+      },
+      "single": {
+        "n": 46,
+        "exact": 46,
+        "exact_accuracy": 1.0,
+        "exact_ci95": [
+          0.9229,
+          1.0
+        ],
+        "errors": 0,
+        "correct": 46,
+        "accuracy": 1.0,
+        "ci95": [
+          0.9229,
+          1.0
+        ],
+        "macro_accuracy": 1.0,
+        "abstained": 0,
+        "abstain_rate": 0.0,
+        "accuracy_when_answered": 1.0,
+        "avg_model_cost_usd": 0.000727,
+        "avg_search_cost_usd": 0.024,
+        "avg_cost_usd": 0.024727,
+        "avg_search_credits": 3.0,
+        "avg_time_s": 4.861087,
+        "by_label": {
+          "TRUE": {
+            "n": 23,
+            "exact": 23
+          },
+          "FALSE": {
+            "n": 23,
+            "exact": 23
+          }
+        },
+        "by_kind": {
+          "news": {
+            "n": 6,
+            "exact": 6,
+            "correct": 6
+          },
+          "simple": {
+            "n": 40,
+            "exact": 40,
+            "correct": 40
+          }
+        },
+        "confusion": {
+          "TRUE": {
+            "TRUE": 23,
+            "FALSE": 0,
+            "MISLEADING": 0,
+            "UNVERIFIED": 0
+          },
+          "FALSE": {
+            "TRUE": 0,
+            "FALSE": 23,
+            "MISLEADING": 0,
+            "UNVERIFIED": 0
+          }
+        },
+        "stages": {
+          "search": {
+            "n": 46,
+            "page": 1,
+            "site": 0,
+            "none": 45,
+            "no_sources": 0
+          },
+          "reading": {
+            "n": 46,
+            "right_quote": 45,
+            "quotes": 343,
+            "dropped_quotes": 11
+          },
+          "judging": {
+            "n": 45,
+            "exact": 45
+          },
+          "misses": {
+            "search": 0,
+            "reading": 0,
+            "judging": 0
+          }
+        },
+        "gold": {
+          "n": 46,
+          "exact": 45,
+          "exact_accuracy": 0.9783,
+          "exact_ci95": [
+            0.8866,
+            0.9962
+          ],
+          "with_search": 46,
+          "page_not_loaded": 0,
+          "errors": 0,
+          "misses": {
+            "reading": 1,
+            "judging": 0
+          }
+        }
+      },
+      "jury": {
+        "n": 46,
+        "exact": 46,
+        "exact_accuracy": 1.0,
+        "exact_ci95": [
+          0.9229,
+          1.0
+        ],
+        "errors": 0,
+        "correct": 46,
+        "accuracy": 1.0,
+        "ci95": [
+          0.9229,
+          1.0
+        ],
+        "macro_accuracy": 1.0,
+        "abstained": 0,
+        "abstain_rate": 0.0,
+        "accuracy_when_answered": 1.0,
+        "avg_model_cost_usd": 0.00191,
+        "avg_search_cost_usd": 0.024,
+        "avg_cost_usd": 0.02591,
+        "avg_search_credits": 3.0,
+        "avg_time_s": 5.826739,
+        "agreement_rate": 1.0,
+        "debate_rate": 0.0,
+        "by_label": {
+          "TRUE": {
+            "n": 23,
+            "exact": 23
+          },
+          "FALSE": {
+            "n": 23,
+            "exact": 23
+          }
+        },
+        "by_kind": {
+          "news": {
+            "n": 6,
+            "exact": 6,
+            "correct": 6
+          },
+          "simple": {
+            "n": 40,
+            "exact": 40,
+            "correct": 40
+          }
+        },
+        "confusion": {
+          "TRUE": {
+            "TRUE": 23,
+            "FALSE": 0,
+            "MISLEADING": 0,
+            "UNVERIFIED": 0
+          },
+          "FALSE": {
+            "TRUE": 0,
+            "FALSE": 23,
+            "MISLEADING": 0,
+            "UNVERIFIED": 0
+          }
+        },
+        "stages": {
+          "search": {
+            "n": 46,
+            "page": 1,
+            "site": 0,
+            "none": 45,
+            "no_sources": 0
+          },
+          "reading": {
+            "n": 46,
+            "right_quote": 45,
+            "quotes": 343,
+            "dropped_quotes": 11
+          },
+          "judging": {
+            "n": 45,
+            "exact": 45
+          },
+          "misses": {
+            "search": 0,
+            "reading": 0,
+            "judging": 0
+          }
+        },
+        "gold": {
+          "n": 46,
+          "exact": 41,
+          "exact_accuracy": 0.8913,
+          "exact_ci95": [
+            0.7696,
+            0.9527
+          ],
+          "with_search": 46,
+          "page_not_loaded": 0,
+          "errors": 0,
+          "misses": {
+            "reading": 2,
+            "judging": 3
+          }
+        }
+      },
+      "paired": {
+        "exact": {
+          "n": 46,
+          "both": 46,
+          "neither": 0,
+          "single_only": 0,
+          "jury_only": 0,
+          "p_value": 1.0
+        },
+        "lenient": {
+          "n": 46,
+          "both": 46,
+          "neither": 0,
+          "single_only": 0,
+          "jury_only": 0,
+          "p_value": 1.0
+        }
+      }
+    },
+    "hard": {
+      "date": "2026-12-22",
+      "models": {
+        "fast": "nvidia/Nemotron-3_5-Lightning",
+        "judge": "nvidia/Nemotron-3.5-Super-VL"
+      },
+      "n": 24,
+      "claims_total": 24,
+      "labels": {
+        "total": 24,
+        "checked_by_two": 0,
+        "one_person": 24,
+        "two_people_agree": 0,
+        "decided_after_dispute": 0
+      },
+      "single": {
+        "n": 24,
+        "exact": 22,
+        "exact_accuracy": 0.9167,
+        "exact_ci95": [
+          0.7415,
+          0.9768
+        ],
+        "errors": 0,
+        "correct": 23,
+        "accuracy": 0.9583,
+        "ci95": [
+          0.7976,
+          0.9926
+        ],
+        "macro_accuracy": 0.9167,
+        "abstained": 0,
+        "abstain_rate": 0.0,
+        "accuracy_when_answered": 0.9583,
+        "avg_model_cost_usd": 0.000758,
+        "avg_search_cost_usd": 0.024,
+        "avg_cost_usd": 0.024758,
+        "avg_search_credits": 3.0,
+        "avg_time_s": 4.800833,
+        "by_label": {
+          "TRUE": {
+            "n": 12,
+            "exact": 12
+          },
+          "FALSE": {
+            "n": 12,
+            "exact": 10
+          }
+        },
+        "by_kind": {
+          "hard": {
+            "n": 24,
+            "exact": 22,
+            "correct": 23
+          }
+        },
+        "confusion": {
+          "TRUE": {
+            "TRUE": 12,
+            "FALSE": 0,
+            "MISLEADING": 0,
+            "UNVERIFIED": 0
+          },
+          "FALSE": {
+            "TRUE": 1,
+            "FALSE": 10,
+            "MISLEADING": 1,
+            "UNVERIFIED": 0
+          }
+        },
+        "stages": {
+          "search": {
+            "n": 24,
+            "page": 0,
+            "site": 4,
+            "none": 20,
+            "no_sources": 0
+          },
+          "reading": {
+            "n": 24,
+            "right_quote": 21,
+            "quotes": 170,
+            "dropped_quotes": 11
+          },
+          "judging": {
+            "n": 21,
+            "exact": 21
+          },
+          "misses": {
+            "search": 2,
+            "reading": 0,
+            "judging": 0
+          }
+        },
+        "gold": {
+          "n": 24,
+          "exact": 20,
+          "exact_accuracy": 0.8333,
+          "exact_ci95": [
+            0.6415,
+            0.9332
+          ],
+          "with_search": 22,
+          "page_not_loaded": 0,
+          "errors": 0,
+          "misses": {
+            "reading": 4,
+            "judging": 0
+          }
+        }
+      },
+      "jury": {
+        "n": 24,
+        "exact": 24,
+        "exact_accuracy": 1.0,
+        "exact_ci95": [
+          0.862,
+          1.0
+        ],
+        "errors": 0,
+        "correct": 24,
+        "accuracy": 1.0,
+        "ci95": [
+          0.862,
+          1.0
+        ],
+        "macro_accuracy": 1.0,
+        "abstained": 0,
+        "abstain_rate": 0.0,
+        "accuracy_when_answered": 1.0,
+        "avg_model_cost_usd": 0.002232,
+        "avg_search_cost_usd": 0.024667,
+        "avg_cost_usd": 0.026898,
+        "avg_search_credits": 3.083333,
+        "avg_time_s": 6.410417,
+        "agreement_rate": 0.875,
+        "debate_rate": 0.0417,
+        "by_label": {
+          "TRUE": {
+            "n": 12,
+            "exact": 12
+          },
+          "FALSE": {
+            "n": 12,
+            "exact": 12
+          }
+        },
+        "by_kind": {
+          "hard": {
+            "n": 24,
+            "exact": 24,
+            "correct": 24
+          }
+        },
+        "confusion": {
+          "TRUE": {
+            "TRUE": 12,
+            "FALSE": 0,
+            "MISLEADING": 0,
+            "UNVERIFIED": 0
+          },
+          "FALSE": {
+            "TRUE": 0,
+            "FALSE": 12,
+            "MISLEADING": 0,
+            "UNVERIFIED": 0
+          }
+        },
+        "stages": {
+          "search": {
+            "n": 24,
+            "page": 0,
+            "site": 5,
+            "none": 19,
+            "no_sources": 0
+          },
+          "reading": {
+            "n": 24,
+            "right_quote": 21,
+            "quotes": 177,
+            "dropped_quotes": 11
+          },
+          "judging": {
+            "n": 21,
+            "exact": 21
+          },
+          "misses": {
+            "search": 0,
+            "reading": 0,
+            "judging": 0
+          }
+        },
+        "gold": {
+          "n": 24,
+          "exact": 19,
+          "exact_accuracy": 0.7917,
+          "exact_ci95": [
+            0.5953,
+            0.9076
+          ],
+          "with_search": 24,
+          "page_not_loaded": 0,
+          "errors": 0,
+          "misses": {
+            "reading": 3,
+            "judging": 2
+          }
+        }
+      },
+      "paired": {
+        "exact": {
+          "n": 24,
+          "both": 22,
+          "neither": 0,
+          "single_only": 0,
+          "jury_only": 2,
+          "p_value": 0.5
+        },
+        "lenient": {
+          "n": 24,
+          "both": 23,
+          "neither": 0,
+          "single_only": 0,
+          "jury_only": 1,
+          "p_value": 1.0
+        }
+      }
+    },
+    "tough": {
+      "date": "2026-12-22",
+      "models": {
+        "fast": "nvidia/Nemotron-3_5-Lightning",
+        "judge": "nvidia/Nemotron-3.5-Super-VL"
+      },
+      "n": 76,
+      "claims_total": 76,
+      "labels": {
+        "total": 76,
+        "checked_by_two": 0,
+        "one_person": 76,
+        "two_people_agree": 0,
+        "decided_after_dispute": 0
+      },
+      "single": {
+        "n": 76,
+        "exact": 38,
+        "exact_accuracy": 0.5,
+        "exact_ci95": [
+          0.3903,
+          0.6097
+        ],
+        "errors": 0,
+        "correct": 42,
+        "accuracy": 0.5526,
+        "ci95": [
+          0.441,
+          0.6592
+        ],
+        "macro_accuracy": 0.4438,
+        "abstained": 0,
+        "abstain_rate": 0.0,
+        "accuracy_when_answered": 0.5467,
+        "avg_model_cost_usd": 0.000773,
+        "avg_search_cost_usd": 0.024,
+        "avg_cost_usd": 0.024773,
+        "avg_search_credits": 3.0,
+        "avg_time_s": 8.949737,
+        "by_label": {
+          "TRUE": {
+            "n": 22,
+            "exact": 21
+          },
+          "FALSE": {
+            "n": 22,
+            "exact": 14
+          },
+          "MISLEADING": {
+            "n": 17,
+            "exact": 2
+          },
+          "UNVERIFIED": {
+            "n": 15,
+            "exact": 1
+          }
+        },
+        "by_kind": {
+          "attribution": {
+            "n": 7,
+            "exact": 4,
+            "correct": 4
+          },
+          "causal": {
+            "n": 10,
+            "exact": 4,
+            "correct": 4
+          },
+          "compound": {
+            "n": 9,
+            "exact": 6,
+            "correct": 6
+          },
+          "context": {
+            "n": 10,
+            "exact": 3,
+            "correct": 3
+          },
+          "multi_hop": {
+            "n": 8,
+            "exact": 6,
+            "correct": 6
+          },
+          "near_miss": {
+            "n": 7,
+            "exact": 7,
+            "correct": 7
+          },
+          "open_question": {
+            "n": 8,
+            "exact": 0,
+            "correct": 0
+          },
+          "outdated": {
+            "n": 8,
+            "exact": 3,
+            "correct": 6
+          },
+          "scope": {
+            "n": 9,
+            "exact": 5,
+            "correct": 6
+          }
+        },
+        "confusion": {
+          "TRUE": {
+            "TRUE": 21,
+            "FALSE": 1,
+            "MISLEADING": 0,
+            "UNVERIFIED": 0
+          },
+          "FALSE": {
+            "TRUE": 4,
+            "FALSE": 14,
+            "MISLEADING": 4,
+            "UNVERIFIED": 0
+          },
+          "MISLEADING": {
+            "TRUE": 12,
+            "FALSE": 3,
+            "MISLEADING": 2,
+            "UNVERIFIED": 0
+          },
+          "UNVERIFIED": {
+            "TRUE": 6,
+            "FALSE": 2,
+            "MISLEADING": 6,
+            "UNVERIFIED": 1
+          }
+        },
+        "stages": {
+          "search": {
+            "n": 61,
+            "page": 8,
+            "site": 12,
+            "none": 41,
+            "no_sources": 0
+          },
+          "reading": {
+            "n": 61,
+            "right_quote": 46,
+            "quotes": 530,
+            "dropped_quotes": 17
+          },
+          "judging": {
+            "n": 61,
+            "exact": 33
+          },
+          "misses": {
+            "search": 10,
+            "reading": 0,
+            "judging": 28
+          }
+        },
+        "gold": {
+          "n": 75,
+          "exact": 45,
+          "exact_accuracy": 0.6,
+          "exact_ci95": [
+            0.4869,
+            0.7034
+          ],
+          "with_search": 38,
+          "page_not_loaded": 1,
+          "errors": 0,
+          "misses": {
+            "reading": 12,
+            "judging": 18
+          }
+        }
+      },
+      "jury": {
+        "n": 76,
+        "exact": 57,
+        "exact_accuracy": 0.75,
+        "exact_ci95": [
+          0.6422,
+          0.8337
+        ],
+        "errors": 0,
+        "correct": 57,
+        "accuracy": 0.75,
+        "ci95": [
+          0.6422,
+          0.8337
+        ],
+        "macro_accuracy": 0.7208,
+        "abstained": 1,
+        "abstain_rate": 0.0164,
+        "accuracy_when_answered": 0.7231,
+        "avg_model_cost_usd": 0.003705,
+        "avg_search_cost_usd": 0.027158,
+        "avg_cost_usd": 0.030862,
+        "avg_search_credits": 3.394737,
+        "avg_time_s": 13.5775,
+        "agreement_rate": 0.5789,
+        "debate_rate": 0.1974,
+        "by_label": {
+          "TRUE": {
+            "n": 22,
+            "exact": 21
+          },
+          "FALSE": {
+            "n": 22,
+            "exact": 20
+          },
+          "MISLEADING": {
+            "n": 17,
+            "exact": 6
+          },
+          "UNVERIFIED": {
+            "n": 15,
+            "exact": 10
+          }
+        },
+        "by_kind": {
+          "attribution": {
+            "n": 7,
+            "exact": 5,
+            "correct": 5
+          },
+          "causal": {
+            "n": 10,
+            "exact": 8,
+            "correct": 8
+          },
+          "compound": {
+            "n": 9,
+            "exact": 8,
+            "correct": 8
+          },
+          "context": {
+            "n": 10,
+            "exact": 5,
+            "correct": 5
+          },
+          "multi_hop": {
+            "n": 8,
+            "exact": 7,
+            "correct": 7
+          },
+          "near_miss": {
+            "n": 7,
+            "exact": 7,
+            "correct": 7
+          },
+          "open_question": {
+            "n": 8,
+            "exact": 5,
+            "correct": 5
+          },
+          "outdated": {
+            "n": 8,
+            "exact": 6,
+            "correct": 6
+          },
+          "scope": {
+            "n": 9,
+            "exact": 6,
+            "correct": 6
+          }
+        },
+        "confusion": {
+          "TRUE": {
+            "TRUE": 21,
+            "FALSE": 0,
+            "MISLEADING": 0,
+            "UNVERIFIED": 1
+          },
+          "FALSE": {
+            "TRUE": 2,
+            "FALSE": 20,
+            "MISLEADING": 0,
+            "UNVERIFIED": 0
+          },
+          "MISLEADING": {
+            "TRUE": 8,
+            "FALSE": 3,
+            "MISLEADING": 6,
+            "UNVERIFIED": 0
+          },
+          "UNVERIFIED": {
+            "TRUE": 1,
+            "FALSE": 0,
+            "MISLEADING": 4,
+            "UNVERIFIED": 10
+          }
+        },
+        "stages": {
+          "search": {
+            "n": 61,
+            "page": 8,
+            "site": 12,
+            "none": 41,
+            "no_sources": 0
+          },
+          "reading": {
+            "n": 61,
+            "right_quote": 47,
+            "quotes": 620,
+            "dropped_quotes": 27
+          },
+          "judging": {
+            "n": 62,
+            "exact": 48
+          },
+          "misses": {
+            "search": 5,
+            "reading": 0,
+            "judging": 14
+          }
+        },
+        "gold": {
+          "n": 75,
+          "exact": 52,
+          "exact_accuracy": 0.6933,
+          "exact_ci95": [
+            0.5817,
+            0.7861
+          ],
+          "with_search": 57,
+          "page_not_loaded": 1,
+          "errors": 0,
+          "misses": {
+            "reading": 10,
+            "judging": 13
+          }
+        }
+      },
+      "paired": {
+        "exact": {
+          "n": 76,
+          "both": 36,
+          "neither": 17,
+          "single_only": 2,
+          "jury_only": 21,
+          "p_value": 0.0001
+        },
+        "lenient": {
+          "n": 76,
+          "both": 39,
+          "neither": 16,
+          "single_only": 3,
+          "jury_only": 18,
+          "p_value": 0.0015
+        }
+      }
+    }
+  }
 }

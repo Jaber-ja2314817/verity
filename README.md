@@ -30,6 +30,24 @@ that are verified against their sources and a jury of two NVIDIA Nemotron models
   up for a monthly allowance, a history and API keys, and paid plans can be switched on
   ([docs/ACCOUNTS.md](docs/ACCOUNTS.md)).
 
+## Benchmark
+
+Share of claims with exactly the right verdict, 22 December 2026:
+
+| Set | Claims | One model | Two-model jury |
+|---|---|---|---|
+| core: plain facts | 46 | 100% | 100% |
+| hard: myths and near misses | 24 | 92% | 100% |
+| tough: missing context, cause and effect, open questions | 76 | 50% | **75%** |
+
+On the tough set only the jury was right on 21 claims and only the single model on 2 (p < 0.001). Of
+the 19 claims the jury got wrong there, 5 were lost in the search and 14 in the judging. The most
+common mistake, 8 of the 19, was to call a misleading claim true.
+
+The labels were written by one person with AI help. Two people have not checked them yet, so these
+numbers can still change. Method and intervals: [docs/BENCHMARK.md](docs/BENCHMARK.md) and
+[eval/results/latest.md](eval/results/latest.md).
+
 ## How we use NVIDIA Nemotron on Nebius Token Factory
 
 All AI inference runs on **Nebius Token Factory** (OpenAI-compatible API) with **NVIDIA Nemotron**
@@ -72,7 +90,7 @@ tool call, optional tool call, or JSON parsed from text.
 
 | | Per claim | Where it comes from |
 |---|---|---|
-| Nemotron models | about $0.004 | average of the published benchmark run (jury) |
+| Nemotron models | $0.002 to $0.004 | averages of the published benchmark runs (jury); more for hard claims |
 | Tavily search | about $0.024 | 3 basic searches at $0.008 each, pay as you go |
 | A claim reused from the cache | $0 | no search; the text it is in still needs its claims extracted |
 

@@ -36,7 +36,7 @@ You need `NEBIUS_API_KEY`, `TAVILY_API_KEY`, `MODEL_FAST` and `MODEL_JUDGE` in `
 
 The low number is 3 searches and one page read per claim. The high number adds the jury's 2 extra searches for every claim. A failed claim that runs again costs its credits again.
 
-Model calls come on top. The published core run cost $0.0041 per claim for the jury. This command also runs the single model and the evidence page run, so allow about $0.01 per claim, and more for hard claims. The command prints the real bill at the end.
+Model calls come on top. This command also runs the single model and the evidence page run. In the runs of 22 December 2026 that made $0.003 per claim for core, $0.004 for hard and $0.006 for tough, and the search credits were 146, 78 and 272. The command prints the real bill at the end.
 
 If it stops, it prints the command to continue. `--resume eval/results/run_....jsonl` needs the same options, claims, models, settings and code as before. If one of them changed, it refuses, because mixed results mean nothing.
 
@@ -46,7 +46,7 @@ Other options: `--no-stages` leaves out the evidence page run (about half the mo
 
 A set is published when its run is complete: every claim, both modes, fresh web searches, at most 5% of the claims failed. The command then writes the set into `eval/results/latest.json` and `latest.md`, says so, and leaves the other sets as they are. To show it on the site, commit both files and deploy. Never edit them by hand, and publish the numbers whatever they are.
 
-The first published result (core, 2026-11-03) is older than this scoring. It has only the lenient score, no stages and no search cost. It stays until core is run again.
+All three sets were published on 2026-12-22, with Nemotron 3.5 Super VL as the judge. The first result (core, 2026-11-03) had Nemotron 3 Ultra as the judge, which Nebius has removed since. It is in the git history.
 
 ## New labels
 

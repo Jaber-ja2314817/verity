@@ -49,10 +49,16 @@ and uses only NVIDIA Nemotron models: `nvidia/Nemotron-3_5-Lightning`, with
 ### What worked well
 - Nemotron 3 Ultra was fast for its size (0.7 s for a short forced tool call in our probe) and a
   strong independent juror next to Lightning.
+- 2026-12-22, Nemotron 3.5 Super VL as the juror next to Lightning, 146 labeled claims: on the 76
+  tough ones the two together were right on 75% and Lightning alone on 50%. No call failed in the
+  whole run (292 claim runs), and the jury's models cost $0.002 to $0.004 per claim.
 - Turning reasoning on or off per request with `chat_template_kwargs: {"enable_thinking": ...}` let
   us tune each pipeline step separately.
 
 ### Problems we hit
+- 2026-12-22, both models: a claim that is true word for word but leaves out what matters is often
+  called TRUE (jury: 8 of 17 such claims, Lightning alone: 12 of 17), although the prompt describes
+  exactly this case.
 - 2026-10-17, Lightning, reasoning on (the default): reasoning for an 8-source evidence prompt used
   about 3,600–4,100 of 4,096 output tokens before the forced `submit` tool call, so calls were often
   cut off (`finish_reason=length`). `enable_thinking: false` fixed it: 455 tokens and 1.8 s instead
