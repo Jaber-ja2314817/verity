@@ -201,7 +201,8 @@ function Sets({ sets }: { sets: SetResult[] }) {
       intro={
         <p>
           A verdict must match the label to count. The lenient score also accepts Misleading for a claim
-          labeled False, as the first run did.
+          labeled False, as the first run did. Each row is the last run of that set, so Verity may have
+          changed between them.
         </p>
       }
     >

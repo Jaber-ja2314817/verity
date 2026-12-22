@@ -14,7 +14,7 @@ and uses only NVIDIA Nemotron models: `nvidia/Nemotron-3_5-Lightning`, with
   (Lightning, Ultra, Nano 30B), which gave us reliable structured output without a JSON mode.
 - The OpenAI tool-calling contract for corrections works: answering a bad forced tool call with an
   `assistant` tool-call message plus a `tool` message made the model fix its arguments on the next turn.
-- Cost: checking one claim (5 model calls across both models) costs about $0.004.
+- Cost: checking one claim (5 to 7 model calls across both models) costs less than $0.01.
 
 ### Problems we hit
 - 2026-10-14: Qatar is not in the Token Factory billing country list, and signup cannot skip the
@@ -51,7 +51,8 @@ and uses only NVIDIA Nemotron models: `nvidia/Nemotron-3_5-Lightning`, with
   strong independent juror next to Lightning.
 - 2026-12-22, Nemotron 3.5 Super VL as the juror next to Lightning, 146 labeled claims: on the 76
   tough ones the two together were right on 75% and Lightning alone on 50%. No call failed in the
-  whole run (292 claim runs), and the jury's models cost $0.002 to $0.004 per claim.
+  whole run (292 claim runs), and the jury's models cost $0.002 to $0.004 per claim. After our
+  prompt changes of that day: 86% and 62%, at $0.007 per claim.
 - Turning reasoning on or off per request with `chat_template_kwargs: {"enable_thinking": ...}` let
   us tune each pipeline step separately.
 
@@ -62,7 +63,8 @@ and uses only NVIDIA Nemotron models: `nvidia/Nemotron-3_5-Lightning`, with
 - 2026-12-22, both models, same problem: a longer description of "misleading" was not enough. What
   helped was the order of the fields in the forced tool call. The model first writes whether the
   words hold, what a reader would conclude and which fact is left out, and only then the label. On
-  the same saved evidence for 15 misleading practice claims the jury went from 3 right to 10 to 12.
+  the same saved evidence for 15 misleading practice claims the jury went from 3 right to 10 to 12,
+  and in the benchmark from 6 to 13 of 17.
 - 2026-12-22, Super VL, reasoning on: it often excused a misleading claim because its wording is
   narrow ("the claim only states ..."). Saying in the prompt that narrow wording is no excuse, and
   asking for "the one fact that would surprise someone who knows only the claim", helped.

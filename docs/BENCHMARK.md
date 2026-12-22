@@ -36,7 +36,7 @@ You need `NEBIUS_API_KEY`, `TAVILY_API_KEY`, `MODEL_FAST` and `MODEL_JUDGE` in `
 
 The low number is 3 searches and one page read per claim. The high number adds the jury's 2 extra searches for every claim. A failed claim that runs again costs its credits again.
 
-Model calls come on top. This command also runs the single model and the evidence page run. In the runs of 22 December 2026 that made $0.003 per claim for core, $0.004 for hard and $0.006 for tough, and the search credits were 146, 78 and 272. The command prints the real bill at the end.
+Model calls come on top. This command also runs the single model and the evidence page run. In the runs of 22 December 2026 that made $0.003 per claim for core, $0.004 for hard and $0.012 for tough, and the search credits were 146, 78 and 250. Core and hard ran before the judge was changed, so expect more for them now. The command prints the real bill at the end.
 
 If it stops, it prints the command to continue. `--resume eval/results/run_....jsonl` needs the same options, claims, models, settings and code as before. If one of them changed, it refuses, because mixed results mean nothing.
 
@@ -56,7 +56,21 @@ The first run costs about 141 credits. A run in the next hours takes the same se
 
 A set is published when its run is complete: every claim, both modes, fresh web searches, at most 5% of the claims failed. The command then writes the set into `eval/results/latest.json` and `latest.md`, says so, and leaves the other sets as they are. To show it on the site, commit both files and deploy. Never edit them by hand, and publish the numbers whatever they are.
 
-All three sets were published on 2026-12-22, with Nemotron 3.5 Super VL as the judge. The first result (core, 2026-11-03) had Nemotron 3 Ultra as the judge, which Nebius has removed since. It is in the git history.
+All three sets were published on 2026-12-22, with Nemotron 3.5 Super VL as the judge. After the first run that day the prompts and the steps of the judge were changed to find misleading claims better, and tough was run once more:
+
+| Tough set, two-model jury | Before | After |
+|---|---|---|
+| Right (exact), of 76 | 57 (75.0%) | 65 (85.5%) |
+| MISLEADING, of 17 | 6 | 13 |
+| UNVERIFIED, of 15 | 10 | 11 |
+| TRUE, of 22 | 21 | 21 |
+| FALSE, of 22 | 20 | 20 |
+| Models, per claim | $0.0037 | $0.0066 |
+| Time per claim | 13.6 s | 18.6 s |
+
+9 claims became right and 1 became wrong (p = 0.02, exact McNemar test). The single model went from 38 to 47. The first run showed what to work on, so this set is no longer completely unknown to us, but the prompts were only tried on the practice claims, and the changed version ran on tough only once.
+
+Core and hard were not run again, to save search credits, so their numbers are from before the change. Given only the saved evidence page, the jury had 60 of these 70 claims right before the change and 62 after it. The first result (core, 2026-11-03) had Nemotron 3 Ultra as the judge, which Nebius has removed since. It is in the git history.
 
 ## New labels
 

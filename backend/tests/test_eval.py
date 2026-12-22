@@ -214,6 +214,17 @@ async def test_benchmark_searches_are_fresh_unless_asked(deps, fake_llm):
     assert [r["billed_credits"] for r in reused] == [0, 0]
 
 
+def test_an_evidence_page_run_is_not_counted_as_cached(capsys):
+    def record(run, searches, cached):
+        return {"run": run, "searches": searches, "searches_cached": cached}
+
+    fresh = [record("gold", 2, 2), record("search", 3, 0)]
+    cli.finish({"sets": {}}, {}, fresh, 0.008)
+    assert "from the cache" not in capsys.readouterr().out
+    cli.finish({"sets": {}}, {}, [*fresh, record("search", 3, 1)], 0.008)
+    assert "1 of 6 searches came from the cache" in capsys.readouterr().out
+
+
 async def test_gold_page_costs_a_fifth_of_a_credit(deps, fake_llm):
     deps.search = Search("t", deps.store, client=FakeTavily())
     fake_llm.queue("assess_evidence[claim 1]", assessment())

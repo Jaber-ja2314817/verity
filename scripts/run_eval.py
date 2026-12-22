@@ -243,8 +243,10 @@ def finish(
 ) -> None:
     """Publish the sets that may be published and say what happened to each."""
     print(spent(records, price))
-    searches = sum(r.get("searches", 0) for r in records)
-    if cached := sum(r.get("searches_cached", 0) for r in records):
+    # An evidence page run cannot search: what it asked for cost no credit and was not cached.
+    searched = [r for r in records if r["run"] == "search"]
+    searches = sum(r.get("searches", 0) for r in searched)
+    if cached := sum(r.get("searches_cached", 0) for r in searched):
         print(f"{cached} of {searches} searches came from the cache: cost and time look too low.")
     ready = []
     for name, s in summary["sets"].items():

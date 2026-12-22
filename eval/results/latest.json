@@ -486,186 +486,186 @@
       },
       "single": {
         "n": 76,
-        "exact": 38,
-        "exact_accuracy": 0.5,
+        "exact": 47,
+        "exact_accuracy": 0.6184,
         "exact_ci95": [
-          0.3903,
-          0.6097
+          0.506,
+          0.7194
         ],
         "errors": 0,
-        "correct": 42,
-        "accuracy": 0.5526,
+        "correct": 50,
+        "accuracy": 0.6579,
         "ci95": [
-          0.441,
-          0.6592
+          0.546,
+          0.7546
         ],
-        "macro_accuracy": 0.4438,
+        "macro_accuracy": 0.5801,
         "abstained": 0,
         "abstain_rate": 0.0,
-        "accuracy_when_answered": 0.5467,
-        "avg_model_cost_usd": 0.000773,
+        "accuracy_when_answered": 0.6438,
+        "avg_model_cost_usd": 0.000988,
         "avg_search_cost_usd": 0.024,
-        "avg_cost_usd": 0.024773,
+        "avg_cost_usd": 0.024988,
         "avg_search_credits": 3.0,
-        "avg_time_s": 8.949737,
+        "avg_time_s": 8.170263,
         "by_label": {
           "TRUE": {
             "n": 22,
-            "exact": 21
+            "exact": 20
           },
           "FALSE": {
             "n": 22,
-            "exact": 14
+            "exact": 15
           },
           "MISLEADING": {
             "n": 17,
-            "exact": 2
+            "exact": 9
           },
           "UNVERIFIED": {
             "n": 15,
-            "exact": 1
+            "exact": 3
           }
         },
         "by_kind": {
           "attribution": {
             "n": 7,
-            "exact": 4,
-            "correct": 4
+            "exact": 5,
+            "correct": 5
           },
           "causal": {
             "n": 10,
-            "exact": 4,
-            "correct": 4
+            "exact": 6,
+            "correct": 6
           },
           "compound": {
             "n": 9,
-            "exact": 6,
-            "correct": 6
+            "exact": 5,
+            "correct": 7
           },
           "context": {
             "n": 10,
-            "exact": 3,
-            "correct": 3
-          },
-          "multi_hop": {
-            "n": 8,
             "exact": 6,
             "correct": 6
           },
+          "multi_hop": {
+            "n": 8,
+            "exact": 5,
+            "correct": 5
+          },
           "near_miss": {
             "n": 7,
-            "exact": 7,
-            "correct": 7
+            "exact": 6,
+            "correct": 6
           },
           "open_question": {
             "n": 8,
-            "exact": 0,
-            "correct": 0
+            "exact": 1,
+            "correct": 1
           },
           "outdated": {
             "n": 8,
-            "exact": 3,
-            "correct": 6
+            "exact": 6,
+            "correct": 7
           },
           "scope": {
             "n": 9,
-            "exact": 5,
-            "correct": 6
+            "exact": 7,
+            "correct": 7
           }
         },
         "confusion": {
           "TRUE": {
-            "TRUE": 21,
-            "FALSE": 1,
-            "MISLEADING": 0,
+            "TRUE": 20,
+            "FALSE": 0,
+            "MISLEADING": 2,
             "UNVERIFIED": 0
           },
           "FALSE": {
             "TRUE": 4,
-            "FALSE": 14,
-            "MISLEADING": 4,
+            "FALSE": 15,
+            "MISLEADING": 3,
             "UNVERIFIED": 0
           },
           "MISLEADING": {
-            "TRUE": 12,
-            "FALSE": 3,
-            "MISLEADING": 2,
+            "TRUE": 2,
+            "FALSE": 6,
+            "MISLEADING": 9,
             "UNVERIFIED": 0
           },
           "UNVERIFIED": {
-            "TRUE": 6,
-            "FALSE": 2,
-            "MISLEADING": 6,
-            "UNVERIFIED": 1
+            "TRUE": 4,
+            "FALSE": 4,
+            "MISLEADING": 4,
+            "UNVERIFIED": 3
           }
         },
         "stages": {
           "search": {
             "n": 61,
-            "page": 8,
-            "site": 12,
-            "none": 41,
+            "page": 6,
+            "site": 10,
+            "none": 45,
             "no_sources": 0
           },
           "reading": {
             "n": 61,
-            "right_quote": 46,
-            "quotes": 530,
-            "dropped_quotes": 17
+            "right_quote": 55,
+            "quotes": 529,
+            "dropped_quotes": 33
           },
           "judging": {
-            "n": 61,
-            "exact": 33
+            "n": 70,
+            "exact": 45
           },
           "misses": {
-            "search": 10,
+            "search": 4,
             "reading": 0,
-            "judging": 28
+            "judging": 25
           }
         },
         "gold": {
-          "n": 75,
-          "exact": 45,
-          "exact_accuracy": 0.6,
+          "n": 76,
+          "exact": 43,
+          "exact_accuracy": 0.5658,
           "exact_ci95": [
-            0.4869,
-            0.7034
+            0.4539,
+            0.6714
           ],
-          "with_search": 38,
-          "page_not_loaded": 1,
+          "with_search": 47,
+          "page_not_loaded": 0,
           "errors": 0,
           "misses": {
-            "reading": 12,
-            "judging": 18
+            "reading": 13,
+            "judging": 20
           }
         }
       },
       "jury": {
         "n": 76,
-        "exact": 57,
-        "exact_accuracy": 0.75,
+        "exact": 65,
+        "exact_accuracy": 0.8553,
         "exact_ci95": [
-          0.6422,
-          0.8337
+          0.7591,
+          0.9172
         ],
         "errors": 0,
-        "correct": 57,
-        "accuracy": 0.75,
+        "correct": 66,
+        "accuracy": 0.8684,
         "ci95": [
-          0.6422,
-          0.8337
+          0.7745,
+          0.9269
         ],
-        "macro_accuracy": 0.7208,
+        "macro_accuracy": 0.8404,
         "abstained": 1,
         "abstain_rate": 0.0164,
-        "accuracy_when_answered": 0.7231,
-        "avg_model_cost_usd": 0.003705,
-        "avg_search_cost_usd": 0.027158,
-        "avg_cost_usd": 0.030862,
-        "avg_search_credits": 3.394737,
-        "avg_time_s": 13.5775,
-        "agreement_rate": 0.5789,
-        "debate_rate": 0.1974,
+        "accuracy_when_answered": 0.8594,
+        "avg_model_cost_usd": 0.006607,
+        "avg_search_cost_usd": 0.026316,
+        "avg_cost_usd": 0.032923,
+        "avg_search_credits": 3.289474,
+        "avg_time_s": 18.564211,
+        "agreement_rate": 0.6316,
+        "debate_rate": 0.1447,
         "by_label": {
           "TRUE": {
             "n": 22,
@@ -677,33 +677,33 @@
           },
           "MISLEADING": {
             "n": 17,
-            "exact": 6
+            "exact": 13
           },
           "UNVERIFIED": {
             "n": 15,
-            "exact": 10
+            "exact": 11
           }
         },
         "by_kind": {
           "attribution": {
             "n": 7,
-            "exact": 5,
-            "correct": 5
+            "exact": 6,
+            "correct": 6
           },
           "causal": {
             "n": 10,
-            "exact": 8,
-            "correct": 8
+            "exact": 9,
+            "correct": 9
           },
           "compound": {
             "n": 9,
-            "exact": 8,
-            "correct": 8
+            "exact": 9,
+            "correct": 9
           },
           "context": {
             "n": 10,
-            "exact": 5,
-            "correct": 5
+            "exact": 8,
+            "correct": 8
           },
           "multi_hop": {
             "n": 8,
@@ -717,18 +717,18 @@
           },
           "open_question": {
             "n": 8,
-            "exact": 5,
-            "correct": 5
+            "exact": 6,
+            "correct": 6
           },
           "outdated": {
             "n": 8,
             "exact": 6,
-            "correct": 6
+            "correct": 7
           },
           "scope": {
             "n": 9,
-            "exact": 6,
-            "correct": 6
+            "exact": 7,
+            "correct": 7
           }
         },
         "confusion": {
@@ -739,81 +739,81 @@
             "UNVERIFIED": 1
           },
           "FALSE": {
-            "TRUE": 2,
+            "TRUE": 1,
             "FALSE": 20,
-            "MISLEADING": 0,
+            "MISLEADING": 1,
             "UNVERIFIED": 0
           },
           "MISLEADING": {
-            "TRUE": 8,
+            "TRUE": 1,
             "FALSE": 3,
-            "MISLEADING": 6,
+            "MISLEADING": 13,
             "UNVERIFIED": 0
           },
           "UNVERIFIED": {
-            "TRUE": 1,
+            "TRUE": 0,
             "FALSE": 0,
             "MISLEADING": 4,
-            "UNVERIFIED": 10
+            "UNVERIFIED": 11
           }
         },
         "stages": {
           "search": {
             "n": 61,
-            "page": 8,
-            "site": 12,
-            "none": 41,
+            "page": 6,
+            "site": 10,
+            "none": 45,
             "no_sources": 0
           },
           "reading": {
             "n": 61,
-            "right_quote": 47,
-            "quotes": 620,
-            "dropped_quotes": 27
+            "right_quote": 55,
+            "quotes": 605,
+            "dropped_quotes": 40
           },
           "judging": {
-            "n": 62,
-            "exact": 48
+            "n": 70,
+            "exact": 60
           },
           "misses": {
-            "search": 5,
+            "search": 1,
             "reading": 0,
-            "judging": 14
+            "judging": 10
           }
         },
         "gold": {
-          "n": 75,
-          "exact": 52,
-          "exact_accuracy": 0.6933,
+          "n": 76,
+          "exact": 56,
+          "exact_accuracy": 0.7368,
           "exact_ci95": [
-            0.5817,
-            0.7861
+            0.6282,
+            0.8227
           ],
-          "with_search": 57,
-          "page_not_loaded": 1,
+          "with_search": 65,
+          "page_not_loaded": 0,
           "errors": 0,
           "misses": {
-            "reading": 10,
-            "judging": 13
+            "reading": 9,
+            "judging": 11
           }
         }
       },
       "paired": {
         "exact": {
           "n": 76,
-          "both": 36,
-          "neither": 17,
+          "both": 45,
+          "neither": 9,
           "single_only": 2,
-          "jury_only": 21,
+          "jury_only": 20,
           "p_value": 0.0001
         },
         "lenient": {
           "n": 76,
-          "both": 39,
-          "neither": 16,
-          "single_only": 3,
+          "both": 48,
+          "neither": 8,
+          "single_only": 2,
           "jury_only": 18,
-          "p_value": 0.0015
+          "p_value": 0.0004
         }
       }
     }

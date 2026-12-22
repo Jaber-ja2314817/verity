@@ -38,11 +38,15 @@ Share of claims with exactly the right verdict, 22 December 2026:
 |---|---|---|---|
 | core: plain facts | 46 | 100% | 100% |
 | hard: myths and near misses | 24 | 92% | 100% |
-| tough: missing context, cause and effect, open questions | 76 | 50% | **75%** |
+| tough: missing context, cause and effect, open questions | 76 | 62% | **86%** |
 
-On the tough set only the jury was right on 21 claims and only the single model on 2 (p < 0.001). Of
-the 19 claims the jury got wrong there, 5 were lost in the search and 14 in the judging. The most
-common mistake, 8 of the 19, was to call a misleading claim true.
+On the tough set only the jury was right on 20 claims and only the single model on 2 (p < 0.001). Of
+the 11 claims the jury got wrong there, 1 was lost in the search and 10 in the judging. The most
+common mistake, 4 of the 11, was to call an open question misleading instead of unverified.
+
+The judge was changed that day to find misleading claims better. Before, the jury had 57 of the 76
+tough claims right (75%) and 6 of the 17 misleading ones; now it has 65 and 13 (p = 0.02). The prompts
+were worked on with other claims. Core and hard were run before the change and not again since.
 
 `scripts/run_eval.py` sends labelled claims, each with an evidence link, through the full pipeline and
 compares one model (the Lightning draft) with the two-model jury. It also scores each stage, so that a
@@ -94,8 +98,8 @@ tool call, optional tool call, or JSON parsed from text.
 
 | | Per claim | Where it comes from |
 |---|---|---|
-| Nemotron models | $0.002 to $0.004 | averages of the published benchmark runs (jury); more for hard claims |
-| Tavily search | about $0.024 | 3 basic searches at $0.008 each, pay as you go |
+| Nemotron models | about $0.007 | average of the tough benchmark run (jury); less when the models agree |
+| Tavily search | $0.024 to $0.040 | 3 basic searches at $0.008 each, pay as you go, and up to 2 more when evidence is missing |
 | A claim reused from the cache | $0 | no search; the text it is in still needs its claims extracted |
 
 Search is by far the larger part, which is why results are cached. The numbers for each check are in
