@@ -126,13 +126,13 @@ describe("claimStops", () => {
     expect(ids).toEqual([...Array(10).fill("free"), ...Array(10).fill("mid"), ...Array(10).fill("top"), "none"]);
   });
   it("offers the round numbers people think of", () => {
-    const limits = [30, 250, 1200, 4000];
+    const limits = [30, 250, 1200, 3700];
     const stops = claimStops(limits.map((n, i) => plan(`p${i}`, i, n)));
-    const likely = [5, 10, 15, 20, 25, 30, 50, 100, 150, 200, 300, 400, 500, 1000, 1500, 2000, 2500, 3000, 4000];
+    const likely = [5, 10, 15, 20, 25, 30, 50, 100, 150, 200, 300, 400, 500, 1000, 1500, 2000, 2500, 3000, 3700];
     expect(stops).toEqual(expect.arrayContaining(likely));
   });
   it.each([
-    [[30, 250, 1200, 4000]],
+    [[30, 250, 1200, 3700]],
     [[1, 2, 3]],
     [[7, 1_234_567]],
     [[30, 30, 32, 1234, 1240]],

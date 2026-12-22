@@ -35,7 +35,7 @@
       "name": "Business",
       "summary": "For apps and websites that check claims through the API all day.",
       "price_usd": 149,
-      "monthly_claims": 4000,
+      "monthly_claims": 3700,
       "daily_checks": 400,
       "rate_per_minute": 30,
       "api_keys": 25

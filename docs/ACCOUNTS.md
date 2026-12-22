@@ -18,7 +18,7 @@ there are a proposal: decide on them before you sell anything.**
 | Free | $0 | 30 | 10 | 5 | 1 |
 | Plus | $12 | 250 | 50 | 10 | 3 |
 | Pro | $49 | 1,200 | 200 | 20 | 10 |
-| Business | $149 | 4,000 | 400 | 30 | 25 |
+| Business | $149 | 3,700 | 400 | 30 | 25 |
 
 What checks cost you is shown at `/admin` (per month and account) and under "Model trace" of each
 result, and Paddle keeps a fee of every payment. A price should still cover both when a customer uses

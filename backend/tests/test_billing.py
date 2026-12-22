@@ -495,7 +495,7 @@ def test_buying_the_largest_plan(shop):
     me = shop.subscribed(price="pri_3")
     assert me["plan"] == load_plans()["business"].model_dump()
     assert me["largest_plan"] is True
-    assert me["usage"]["claims_remaining"] == 4000
+    assert me["usage"]["claims_remaining"] == 3700
 
 
 @pytest.mark.parametrize("plan", ["free", "gold", ""])
