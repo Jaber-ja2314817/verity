@@ -26,7 +26,15 @@ from .plans import Plan
 from .ratelimit import rate_limit_ip
 from .schemas import CheckRecord, CheckRequest, validate_check_request
 from .search import Search
-from .store import Store, make_store, new_id, utc_now
+from .store import (
+    ALIVE_EVERY_S,
+    INTERRUPTED_MESSAGE,
+    STALE_AFTER_S,
+    Store,
+    make_store,
+    new_id,
+    utc_now,
+)
 from .usage import Refused, member_quota, site_quota, user_owner
 
 log = logging.getLogger("verity")
@@ -38,7 +46,6 @@ EXAMPLES_PATH = BACKEND_DIR / "seed" / "examples.json"
 # comment lines do not count as messages, so the keep-alive is a real (ignored) event.
 KEEP_ALIVE_SECONDS = 5.0
 PING = {"type": "ping"}
-INTERRUPTED_MESSAGE = "The server restarted before this check finished. Please run it again."
 SHUTDOWN_GRACE_SECONDS = 5.0
 
 PLACEHOLDER_HTML = (
@@ -101,6 +108,27 @@ async def _guarded(coro: Awaitable[None], state: Any, check_id: str) -> None:
             state.events.emit(check_id, "error", message=orchestrator.GENERIC_MESSAGE)
 
 
+async def tend_checks(state: Any) -> None:
+    """Report the checks running here as alive, and fail those whose server is gone."""
+    mine = frozenset(state.active_ids)
+    await state.store.keep_alive(mine)
+    for check_id in await state.store.fail_unfinished(STALE_AFTER_S, running_here=mine):
+        log.warning("check_id=%s was abandoned by its server", check_id)
+        state.events.emit(check_id, "error", message=INTERRUPTED_MESSAGE)
+    state.checks_open = await state.store.has_unfinished()
+
+
+async def _tend_checks_forever(state: Any) -> None:
+    while True:
+        await asyncio.sleep(ALIVE_EVERY_S)
+        # On an idle site nothing is asked, so a serverless database can go to sleep.
+        if state.checks_open or state.active_ids:
+            try:
+                await tend_checks(state)
+            except Exception:  # noqa: BLE001 - e.g. the database is away; try again next time
+                log.warning("could not look after running checks", exc_info=True)
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -150,7 +178,7 @@ def create_app(
                 max_results=s.tavily_max_results,
                 raw_content=s.tavily_raw_content,
                 chunks_per_source=s.tavily_chunks_per_source,
-                cache_hours=s.search_cache_hours,
+                cache_hours=s.evidence_cache_hours,
                 max_input_chars=s.max_input_chars,
             ),
             store=st,
@@ -163,14 +191,16 @@ def create_app(
         app.state.run_check = run_check or orchestrator.run_check
         app.state.tasks = set()  # strong references, so running checks are not GC'd
         app.state.active_ids = set()  # ids of the checks running in this process
-        # With a shared database another instance may be running a young check right now.
-        stale_age = 2 * s.check_timeout_seconds if s.database_url else 0
-        stale = await st.fail_unfinished(INTERRUPTED_MESSAGE, older_than_s=stale_age)
+        # With a shared database, another instance may be running a check right now.
+        stale = await st.fail_unfinished(STALE_AFTER_S if s.database_url else 0)
         await st.sweep()
         if stale:
             log.warning("marked %d unfinished checks from a previous run as failed", len(stale))
+        app.state.checks_open = True  # look once more: one may have died just before this start
+        tending = asyncio.create_task(_tend_checks_forever(app.state))
         log.info("Verity started (fast=%s, judge=%s)", s.model_fast, s.model_judge)
         yield
+        tending.cancel()
         tasks = list(app.state.tasks)
         mine = list(app.state.active_ids)
         for task in tasks:
@@ -178,9 +208,9 @@ def create_app(
         if tasks:
             await asyncio.wait(tasks, timeout=SHUTDOWN_GRACE_SECONDS)
             if s.database_url:  # shared database: only fail this process's own checks
-                await st.fail_checks(mine, INTERRUPTED_MESSAGE)
+                await st.fail_checks(mine)
             else:
-                await st.fail_unfinished(INTERRUPTED_MESSAGE)
+                await st.fail_unfinished()
         if store is None:
             await st.aclose()
 
@@ -203,7 +233,7 @@ def create_app(
             "models": {"fast": s.model_fast, "judge": s.model_judge},
             "version": os.environ.get("GIT_SHA", "dev"),
             "news_search": request.app.state.deps.news is not None,
-            "news_provider": s.news_provider,  # GDELT asks to be credited on the page
+            "news_provider": s.news_provider,  # the page credits GDELT, as its terms ask
             "accounts": s.accounts_on,
             "billing": s.billing_on,
             "email": s.email_on,
@@ -241,7 +271,7 @@ def create_app(
             return JSONResponse(
                 {"detail": e.message},
                 status_code=e.status,
-                headers={"Retry-After": str(e.retry_after)},
+                headers=e.headers,
             )
         return record, req
 
@@ -251,6 +281,7 @@ def create_app(
         state.tasks.add(task)
         task.add_done_callback(state.tasks.discard)
         state.active_ids.add(record.id)
+        state.checks_open = True
         task.add_done_callback(lambda _: state.active_ids.discard(record.id))
         log.info("check %s queued (%s)", record.id, record.input_type)
 
@@ -258,7 +289,7 @@ def create_app(
         return await state.billing.plan(user_id)
 
     app.mount("/v1", create_v1_app(lambda: app.state, start, plan_of))
-    app.include_router(create_admin_router(lambda: app.state))
+    app.include_router(create_admin_router(lambda: app.state, plan_of))
     app.include_router(create_account_router(lambda: app.state))
 
     async def readable(check_id: str, request: Request) -> CheckRecord | None:

@@ -1,6 +1,6 @@
 """Repeated claims reuse earlier work: no search, no model calls beyond finding the claims."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from conftest import raw_result
@@ -22,13 +22,20 @@ from app.schemas import CheckRecord, CheckRequest, ClaimExtraction
 from app.search import SearchUnavailable
 from app.usage import Quota
 
+MORNING = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
 WALL = "The Great Wall of China is visible from space."
 
 
-def queue_claim_check(fake_llm, label="FALSE", time_sensitive=False, stance="refutes") -> None:
+def queue_claim_check(
+    fake_llm, label="FALSE", time_sensitive=False, stance="refutes", relative_date=False
+) -> None:
     plan = queries("wall space")
-    plan.time_sensitive = time_sensitive
+    plan.time_sensitive, plan.relative_date = time_sensitive, relative_date
     fake_llm.queue("plan_queries[claim 1]", plan)
+    queue_verdicts(fake_llm, label, stance)
+
+
+def queue_verdicts(fake_llm, label="FALSE", stance="refutes") -> None:
     fake_llm.queue("assess_evidence[claim 1]", assess((1, stance, QUOTE_A)))
     fake_llm.queue("verdict_draft[claim 1]", verdict(label))
     fake_llm.queue("verdict_jury[claim 1]", verdict(label))
@@ -77,7 +84,7 @@ async def test_the_same_claim_in_another_text_is_reused(deps, fake_llm, fake_sea
     queue_claim_check(fake_llm)
     await check(deps, "one")
     searches = len(fake_search.queries)
-    other = "the great wall of  China is visible from space"
+    other = "The Great Wall of  China is visible from space"
     queue_extraction(fake_llm, other)
     second = await check(deps, "two", text="Everybody knows it: the wall can be seen from space.")
     assert second.claims[0].cached_at and second.claims[0].text == other
@@ -101,7 +108,7 @@ async def test_fresh_checks_again_and_renews_the_cache(deps, fake_llm, fake_sear
     [("FALSE", False, 168), ("FALSE", True, 6), ("UNVERIFIED", False, 6)],
 )
 async def test_how_long_a_result_is_kept(deps, fake_llm, label, time_sensitive, hours):  # noqa: F811
-    start = deps.store.now()
+    start = MORNING
     deps.store.now = lambda: start
     queue_extraction(fake_llm)
     queue_claim_check(fake_llm, label=label, time_sensitive=time_sensitive)
@@ -111,6 +118,92 @@ async def test_how_long_a_result_is_kept(deps, fake_llm, label, time_sensitive, 
     assert (await reuse.get_claim(key, claim(1, WALL), deps)).result == first.claims[0].result
     deps.store.now = lambda: start + timedelta(hours=hours, seconds=1)
     assert await reuse.get_claim(key, claim(1, WALL), deps) is None
+
+
+def set_clock(deps, now: datetime) -> None:  # noqa: F811
+    deps.store.now = lambda: now
+    deps.today = lambda: now.date().isoformat()
+
+
+@pytest.mark.parametrize(
+    "text, time_sensitive, relative_date",
+    [
+        ("The S&P 500 closed at a record high today.", True, False),
+        ("The FIFA World Cup takes place this year.", False, False),  # the model missed it
+        ("Die Weltmeisterschaft findet dieses Jahr statt.", False, True),
+    ],
+)
+async def test_a_claim_about_today_is_checked_again_tomorrow(
+    deps,  # noqa: F811
+    fake_llm,
+    text,
+    time_sensitive,
+    relative_date,
+):
+    set_clock(deps, datetime(2026, 12, 31, 23, 0, tzinfo=UTC))
+    queue_extraction(fake_llm, text)
+    queue_claim_check(fake_llm, time_sensitive=time_sensitive, relative_date=relative_date)
+    await check(deps, "one")
+    assert (await check(deps, "same day")).claims[0].cached_at
+    set_clock(deps, datetime(2027, 1, 1, 0, 0, 1, tzinfo=UTC))
+    queue_extraction(fake_llm, text)
+    queue_claim_check(fake_llm, label="TRUE", stance="supports")
+    [again] = (await check(deps, "next day")).claims
+    assert again.cached_at is None and again.result.final.label == "TRUE"
+
+
+async def test_a_claim_about_today_is_not_kept_when_the_day_ends_meanwhile(deps, fake_llm):  # noqa: F811
+    set_clock(deps, datetime(2026, 12, 31, 23, 59, 50, tzinfo=UTC))
+    search = deps.search.search_web
+
+    async def slow_search(query):
+        set_clock(deps, datetime(2027, 1, 1, 0, 0, 10, tzinfo=UTC))
+        return await search(query)
+
+    deps.search.search_web = slow_search
+    text = "The FIFA World Cup takes place this year."
+    for id_ in ("one", "two"):  # the first was about 2026, the second is about 2027
+        queue_extraction(fake_llm, text)
+        queue_claim_check(fake_llm)
+        assert (await check(deps, id_)).claims[0].cached_at is None
+
+
+@pytest.mark.parametrize(
+    "text, relative",
+    [
+        ("Prices rose last month.", True),
+        ("He won the last three world cup titles.", False),
+        ("The next US election is in two years.", False),
+        ("It was built 100 years ago.", True),
+        ("Snow fell in Riyadh this past winter.", False),
+        ("The bank now has 40 branches.", True),
+        ("The Great Wall is visible from space.", False),
+        ("Next summer the Games are in Los Angeles.", True),
+        ("The museum opened in 1998.", False),
+    ],
+)
+def test_words_that_depend_on_the_date(text, relative):
+    assert bool(reuse.RELATIVE_DATE.search(text)) is relative
+
+
+async def test_results_of_a_partly_failed_search_are_not_kept(deps, fake_llm):  # noqa: F811
+    """One of two searches fails: the answer may rest on one side of the evidence only."""
+    queue_extraction(fake_llm)
+    plan = queries("wall space", "wall debunked")
+    fake_llm.queue("plan_queries[claim 1]", plan)
+    queue_verdicts(fake_llm)
+    search = deps.search.search_web
+
+    async def half_broken(query):
+        if query == "wall debunked":
+            raise SearchUnavailable("rate limit")
+        return await search(query)
+
+    deps.search.search_web = half_broken
+    first = await check(deps, "one")
+    assert first.claims[0].result.final.label == "FALSE"
+    queue_claim_check(fake_llm)
+    assert (await check(deps, "two")).claims[0].cached_at is None
 
 
 async def test_results_without_evidence_are_not_kept(deps, fake_llm, fake_search):  # noqa: F811
@@ -143,6 +236,16 @@ async def test_zero_hours_turns_the_claim_cache_off(deps, fake_llm):  # noqa: F8
         if id_ == "one":
             queue_extraction(fake_llm)
         assert (await check(deps, id_)).claims[0].cached_at is None
+
+
+async def test_turning_the_claim_cache_off_ends_what_it_holds(deps, fake_llm):  # noqa: F811
+    queue_extraction(fake_llm)
+    queue_claim_check(fake_llm)
+    await check(deps, "one")
+    deps.settings = settings(claim_cache_hours=0, claim_cache_hours_recent=0)
+    queue_extraction(fake_llm)
+    queue_claim_check(fake_llm)
+    assert (await check(deps, "two")).claims[0].cached_at is None
 
 
 async def test_customers_can_be_kept_apart(deps, fake_llm):  # noqa: F811
@@ -184,10 +287,38 @@ async def test_a_check_given_up_on_while_queued_does_not_run(deps, fake_llm):  #
     assert deps.events.history("x") == [{"type": "error", "message": "The server restarted."}]
 
 
+async def test_a_check_given_up_on_while_it_runs_ends_with_an_error(deps, fake_llm):  # noqa: F811
+    queue_extraction(fake_llm)
+    queue_claim_check(fake_llm)
+    record = CheckRecord(id="x", created_at="2026-10-14", status="queued", input_type="text",
+                         input_preview="x")  # fmt: skip
+    await deps.store.admit(record, Quota("key:a", (), ()), want=3)
+    search = deps.search.search_web
+
+    async def give_up_and_search(query):
+        await deps.store.fail_checks(["x"], "The server restarted.")
+        return await search(query)
+
+    deps.search.search_web = give_up_and_search
+    await run_check("x", CheckRequest(text=TEXT), deps)
+    last = deps.events.history("x")[-1]
+    assert last == {"type": "error", "message": "The server restarted."}
+    assert (await deps.store.get_check("x")).status == "error"
+
+
 @pytest.mark.parametrize(
     "a, b, same",
     [
-        ("Water is wet.", "  water   is WET", True),
+        ("Water is wet.", "  Water   is wet", True),
+        ('"Water is wet."', "Water is wet", True),
+        ("Cobalt (Co) is a metal", "Cobalt (CO) is a metal", False),
+        ("A laser pointer emits 5 mW.", "A laser pointer emits 5 MW.", False),
+        ("Alkohol in Maßen ist gesund.", "Alkohol in Massen ist gesund.", False),
+        ("A door is 80\"", "A door is 80'", False),
+        ("1 equals 0.999...", "1 equals 0.999", False),
+        ("1 equals 0.999…", "1 equals 0.999", False),
+        ('"A" comes before "B"', 'A" comes before "B', False),
+        ("china is fragile", "China is fragile", False),
         ("It’s “big”.", 'It\'s "big"', True),
         ("The rate was .5% in 2020.", "The rate was 5% in 2020.", False),
         ("120 equals 5!", "120 equals 5", False),

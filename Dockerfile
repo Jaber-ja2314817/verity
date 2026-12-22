@@ -19,5 +19,6 @@ COPY --from=web /web/dist ./app/static
 RUN useradd -m verity && mkdir -p /data && chown -R verity /data /app
 USER verity
 EXPOSE 8000
-# Hosts like Render tell the app which port to listen on through $PORT.
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --proxy-headers --forwarded-allow-ips '*'"]
+# Hosts like Render tell the app which port to listen on through $PORT. Without a proxy in front
+# (TRUSTED_PROXY_HOPS=0) uvicorn must not believe X-Forwarded-For: any visitor can send it.
+CMD ["sh", "-c", "if [ \"$TRUSTED_PROXY_HOPS\" = 0 ]; then set -- --no-proxy-headers; else set -- --proxy-headers --forwarded-allow-ips '*'; fi; exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\" --workers 1 --timeout-graceful-shutdown 5 \"$@\""]

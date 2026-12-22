@@ -26,7 +26,6 @@ from app.news import (
     NewsSearch,
     NewsUnavailable,
     TavilyNews,
-    news_credit,
     news_from_settings,
     parse_gnews,
     parse_newsdata,
@@ -494,12 +493,6 @@ def test_news_from_settings(tmp_path):
         assert isinstance(news, NewsSearch) and news.provider == provider
     with pytest.raises(ValueError):
         NewsSearch("other", "K", store)
-
-
-def test_only_gdelt_asks_for_a_credit():
-    credit = news_credit("gdelt")
-    assert credit == {"name": "The GDELT Project", "url": "https://www.gdeltproject.org/"}
-    assert [news_credit(p) for p in ("", "tavily", "gnews", "newsdata")] == [None] * 4
 
 
 # ---- request mode

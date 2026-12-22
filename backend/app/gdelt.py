@@ -1,7 +1,8 @@
 """The GDELT DOC 2.0 API: a query it accepts, its answers, and its rate limit.
 
 Free for commercial use, no key. Whoever shows its results must credit "The GDELT Project" with a
-link (see CREDIT). It returns titles and links only, no article text.
+link: the site does so when NEWS_PROVIDER is gdelt (frontend/src/components/GdeltCredit.tsx). It
+returns titles and links only, no article text.
 """
 
 import asyncio
@@ -16,7 +17,6 @@ from typing import Any
 from .search import STOPWORDS, url_date
 
 URL = "https://api.gdeltproject.org/api/v2/doc/doc"
-CREDIT = {"name": "The GDELT Project", "url": "https://www.gdeltproject.org/"}
 MAX_DAYS = 90  # it covers about three months
 MAX_RECORDS = 250
 INTERVAL_S = 5.5  # one request per 5 s is allowed; the rest absorbs network jitter

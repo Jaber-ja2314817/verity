@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     source_chars: int = 2500
     max_extra_queries: int = 2
     check_timeout_seconds: int = 240
-    search_cache_hours: int = 24
+    search_cache_hours: float = 24  # used for less when claim_cache_hours_recent is shorter
     # Reuse a finished claim instead of searching again. 0 turns a cache off.
     claim_cache_hours: float = 168  # settled facts
     claim_cache_hours_recent: float = 6  # recent events and UNVERIFIED results
@@ -80,9 +80,11 @@ class Settings(BaseSettings):
     # Protection
     rate_limit_per_ip: int = 5
     rate_limit_window_seconds: int = 600
-    # Checks per UTC day, a ceiling on spending: website visitors, signed-in members, API keys
+    # Checks per UTC day, a ceiling on spending: website visitors, free accounts, paid accounts,
+    # and API keys without an account. An account's own keys count with the account.
     daily_check_cap: int = 150
     member_daily_check_cap: int = 150
+    paid_daily_check_cap: int = 500
     api_daily_check_cap: int = 150
     max_concurrent_checks: int = 3
     # Proxies in front of the app that append to X-Forwarded-For; the client IP for the per-IP
@@ -158,6 +160,13 @@ class Settings(BaseSettings):
         return self.share_cache_between_customers is not False
 
     @property
+    def evidence_cache_hours(self) -> float:
+        """How long a search response is reused. Never longer than a recent claim's result, or
+        checking that claim again would only find the old evidence."""
+        recent = self.claim_cache_hours_recent
+        return min(self.search_cache_hours, recent) if recent > 0 else self.search_cache_hours
+
+    @property
     def structured_modes(self) -> dict[str, StructuredMode]:
         return {
             self.model_fast: self.structured_mode_fast,
@@ -229,7 +238,13 @@ def billing_problems(s: Settings) -> list[str]:
     ]
     if not s.accounts_on:
         problems.append("ACCOUNTS_ENABLED must be on to sell plans")
-    paid = [p.id for p in load_plans().values() if p.price_usd > 0]
+    sold = [p for p in load_plans().values() if p.price_usd > 0]
+    paid = [p.id for p in sold]
+    if (most := max((p.daily_checks for p in sold), default=0)) > s.paid_daily_check_cap:
+        problems.append(
+            f"PAID_DAILY_CHECK_CAP is {s.paid_daily_check_cap}, less than the {most} checks a day "
+            "that one plan includes"
+        )
     missing = [p for p in paid if not s.paddle_price_ids.get(p)]
     if missing:
         problems.append(f"PADDLE_PRICE_IDS has no price for: {', '.join(missing)}")

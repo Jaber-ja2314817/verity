@@ -1,4 +1,6 @@
 import asyncio
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
@@ -6,7 +8,9 @@ from app import main
 from app.events import EventBus
 from app.main import INTERRUPTED_MESSAGE, create_app
 from app.pipeline.orchestrator import GENERIC_MESSAGE
+from app.schemas import CheckRecord
 from app.store import Store
+from app.usage import Quota
 from tests.test_api import GOOD_TEXT, _read_events, _record, make_settings
 
 
@@ -117,3 +121,50 @@ def test_shutdown_cancels_running_checks_and_fails_them(tmp_path, fake_llm, fake
     record = asyncio.run(store.get_check(check_id))
     store.close()
     assert record.status == "error" and record.error == INTERRUPTED_MESSAGE
+
+
+async def test_checks_of_a_dead_server_are_failed_and_those_running_here_are_not(any_store):
+    now = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+    any_store.now = lambda: now
+    for id_ in ("dead", "here"):
+        record = CheckRecord(id=id_, created_at=now.isoformat(), status="queued",
+                             input_type="text", input_preview="x")  # fmt: skip
+        await any_store.admit(record, Quota("key:a", (), ()), 3)
+    state = SimpleNamespace(store=any_store, events=EventBus(), active_ids={"here"},
+                            checks_open=True)  # fmt: skip
+    await main.tend_checks(state)
+    assert await any_store.has_unfinished() and state.checks_open
+
+    now += timedelta(seconds=310)
+    await main.tend_checks(state)
+    assert (await any_store.get_check("dead")).error == INTERRUPTED_MESSAGE
+    assert state.events.history("dead") == [{"type": "error", "message": INTERRUPTED_MESSAGE}]
+    assert (await any_store.get_check("here")).status == "queued" and state.checks_open
+    # Its server is still reporting, so another one leaves it alone too.
+    assert await any_store.fail_unfinished(300) == []
+
+    await any_store.fail_checks(["here"])
+    state.active_ids = set()
+    await main.tend_checks(state)
+    assert state.checks_open is False  # nothing left to ask the database about
+
+
+async def test_looking_after_checks_survives_a_database_that_is_away(monkeypatch):
+    calls = []
+
+    async def tend(state):
+        calls.append(state)
+        raise ConnectionError("away")
+
+    monkeypatch.setattr(main, "tend_checks", tend)
+    monkeypatch.setattr(main, "ALIVE_EVERY_S", 0.001)
+    state = SimpleNamespace(checks_open=True, active_ids=set())
+    task = asyncio.create_task(main._tend_checks_forever(state))
+    await asyncio.sleep(0.05)
+    assert len(calls) > 1 and not task.done()
+    state.checks_open = False
+    await asyncio.sleep(0.01)
+    seen = len(calls)
+    await asyncio.sleep(0.02)
+    assert len(calls) == seen  # an idle site leaves the database alone
+    task.cancel()

@@ -12,7 +12,8 @@ TABLES = (
       owner TEXT,
       month TEXT,
       claims_reserved INTEGER NOT NULL DEFAULT 0,
-      claims_counted INTEGER NOT NULL DEFAULT 0
+      claims_counted INTEGER NOT NULL DEFAULT 0,
+      alive_at TEXT
     )""",
     # ---- caches ----
     """CREATE TABLE IF NOT EXISTS search_cache (
@@ -80,7 +81,15 @@ TABLES = (
       status TEXT NOT NULL,
       period_end TEXT,
       ends_at TEXT,
-      occurred_at TEXT NOT NULL
+      occurred_at TEXT NOT NULL,
+      environment TEXT
+    )""",
+    # The last checkout an account opened, so that it is not charged twice.
+    """CREATE TABLE IF NOT EXISTS checkouts (
+      user_id TEXT PRIMARY KEY,
+      transaction_id TEXT NOT NULL,
+      price_id TEXT NOT NULL,
+      created_at TEXT NOT NULL
     )""",
 )
 
@@ -90,8 +99,10 @@ COLUMNS = (
     ("checks", "month", "TEXT"),
     ("checks", "claims_reserved", "INTEGER NOT NULL DEFAULT 0"),
     ("checks", "claims_counted", "INTEGER NOT NULL DEFAULT 0"),
+    ("checks", "alive_at", "TEXT"),
     ("api_keys", "monthly_claims", "INTEGER"),
     ("api_keys", "user_id", "TEXT"),
+    ("subscriptions", "environment", "TEXT"),
 )
 
 INDEXES = (

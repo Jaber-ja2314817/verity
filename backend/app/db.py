@@ -9,6 +9,7 @@ SQL passed here must not contain a literal `?` or `%`; send such text as a param
 
 import asyncio
 import hashlib
+import re
 import sqlite3
 import threading
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -21,6 +22,8 @@ Params = Sequence[Any]
 
 # Any fixed number: all Verity instances take the same Postgres lock while creating tables.
 SCHEMA_LOCK = 7_305_811
+# Below the idle time after which Neon suspends a database and drops its connections (5 minutes).
+MAX_IDLE_S = 120
 
 
 class Tx(Protocol):
@@ -52,6 +55,12 @@ class Schema:
         """Changes whenever the schema does, so a database that already has it is recognised."""
         blob = repr((self.tables, self.columns, self.indexes))
         return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
+    @property
+    def named_indexes(self) -> list[tuple[str, str]]:
+        """(name, statement) of each index."""
+        found = [(re.search(r"INDEX IF NOT EXISTS (\w+)", sql), sql) for sql in self.indexes]
+        return [(m.group(1), sql) for m, sql in found if m]
 
 
 class SqliteDb:
@@ -159,6 +168,11 @@ def _pg(sql: str) -> str:
     return sql.replace("?", "%s")
 
 
+def _pg_params(params: Params) -> tuple:
+    """Postgres text cannot hold a NUL character; anyone can send one."""
+    return tuple(p.replace("\0", "\ufffd") if isinstance(p, str) else p for p in params)
+
+
 class PgDb:
     """Postgres through a small connection pool.
 
@@ -173,8 +187,11 @@ class PgDb:
         self.pool = AsyncConnectionPool(
             database_url,
             min_size=0,  # serverless: do not hold idle connections open
-            max_size=max_connections,
+            max_size=max(2, max_connections),  # creating the schema takes two at once
             open=False,
+            max_idle=MAX_IDLE_S,
+            # A connection the server has closed meanwhile is replaced, not handed out.
+            check=AsyncConnectionPool.check_connection,
             kwargs={"autocommit": True, "prepare_threshold": None},
         )
 
@@ -184,33 +201,57 @@ class PgDb:
             await self._create_schema()
 
     async def _schema_is_current(self) -> bool:
-        """Every cold start asks; it costs two reads instead of locking every table."""
+        """Every cold start asks; it costs two reads instead of locking every table. There is one
+        row per schema the database has had, so two versions of the app that share it during a
+        deploy both recognise it."""
         row = await self.one("SELECT to_regclass('schema_version') IS NOT NULL")
         if not row or not row[0]:
             return False
-        row = await self.one("SELECT fingerprint FROM schema_version WHERE id = 1")
-        return bool(row) and row[0] == self.schema.fingerprint
+        sql = "SELECT 1 FROM schema_version WHERE fingerprint = ?"
+        return await self.one(sql, (self.schema.fingerprint,)) is not None
 
     async def _create_schema(self) -> None:
-        """One transaction under one lock: `CREATE TABLE IF NOT EXISTS` alone fails when two
-        instances start on an empty database at the same moment."""
-        async with self.tx() as tx:
-            await tx.run("SELECT pg_advisory_xact_lock(?)", (SCHEMA_LOCK,))
-            for sql in self.schema.tables:
-                await tx.run(sql)
-            for table, column, type_ in self.schema.columns:
-                await tx.run(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {type_}")
-            for sql in self.schema.indexes:
-                await tx.run(sql)
-            await tx.run(
-                "CREATE TABLE IF NOT EXISTS schema_version "
-                "(id INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL)"
-            )
-            await tx.run(
-                "INSERT INTO schema_version (id, fingerprint) VALUES (1, ?) "
-                "ON CONFLICT (id) DO UPDATE SET fingerprint = excluded.fingerprint",
-                (self.schema.fingerprint,),
-            )
+        """Create what is missing, while other instances may be serving requests.
+
+        One instance does it while the others wait, and then find nothing left to do: even
+        `CREATE TABLE IF NOT EXISTS` fails when two run it at the same moment. Each statement
+        commits on its own, so it never holds one table while it waits for another; in one
+        transaction they would deadlock with the requests being served."""
+        async with self.tx() as waiting:
+            await waiting.run("SELECT pg_advisory_xact_lock(?)", (SCHEMA_LOCK,))
+            if not await self._schema_is_current():
+                await self._create_missing()
+
+    async def _create_missing(self) -> None:
+        for sql in self.schema.tables:
+            await self.run(sql)
+        # ALTER TABLE and CREATE INDEX lock the table even with IF NOT EXISTS, so look first.
+        rows = await self.all(
+            "SELECT table_name, column_name FROM information_schema.columns "
+            "WHERE table_schema = current_schema()"
+        )
+        columns = {(table, column) for table, column in rows}
+        for table, column, type_ in self.schema.columns:
+            if (table, column) not in columns:
+                await self.run(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {type_}")
+        rows = await self.all(
+            "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()"
+        )
+        indexes = {row[0] for row in rows}
+        for name, sql in self.schema.named_indexes:
+            if name not in indexes:
+                await self.run(sql)
+        # Last, so a start that is interrupted before this point is repeated by the next one.
+        await self.run(
+            "CREATE TABLE IF NOT EXISTS schema_version "
+            "(id INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL)"
+        )
+        fingerprint = self.schema.fingerprint
+        await self.run(
+            "INSERT INTO schema_version (id, fingerprint) VALUES (?, ?) "
+            "ON CONFLICT (id) DO UPDATE SET fingerprint = excluded.fingerprint",
+            (int(fingerprint[:7], 16), fingerprint),
+        )
 
     async def aclose(self) -> None:
         await self.pool.close()
@@ -238,15 +279,15 @@ class _PgTx:
         self._conn = conn
 
     async def one(self, sql: str, params: Params = ()) -> Row | None:
-        cursor = await self._conn.execute(_pg(sql), tuple(params))
+        cursor = await self._conn.execute(_pg(sql), _pg_params(params))
         return await cursor.fetchone()
 
     async def all(self, sql: str, params: Params = ()) -> list[Row]:
-        cursor = await self._conn.execute(_pg(sql), tuple(params))
+        cursor = await self._conn.execute(_pg(sql), _pg_params(params))
         return await cursor.fetchall()
 
     async def run(self, sql: str, params: Params = ()) -> int:
-        cursor = await self._conn.execute(_pg(sql), tuple(params))
+        cursor = await self._conn.execute(_pg(sql), _pg_params(params))
         return cursor.rowcount
 
 

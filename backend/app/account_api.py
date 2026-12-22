@@ -6,7 +6,6 @@ X-Requested-With header. A page on another site cannot add it, so it cannot act 
 
 import asyncio
 from collections.abc import Callable
-from datetime import timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -21,7 +20,7 @@ from .usage import (
     claims_scope,
     day_of,
     month_of,
-    seconds_until_next_month,
+    next_month,
     user_owner,
 )
 
@@ -37,15 +36,17 @@ class Credentials(BaseModel):
     password: Text
 
 
+class SignupBody(BaseModel):
+    email: Text
+    password: Text | None = None  # only while email is off; else it is chosen from the link
+
+
 class EmailBody(BaseModel):
     email: Text
 
 
-class TokenBody(BaseModel):
+class ResetBody(BaseModel):
     token: Text
-
-
-class ResetBody(TokenBody):
     password: Text
 
 
@@ -126,7 +127,7 @@ def create_account_router(get_state: Callable[[], Any]) -> APIRouter:
 
     # ---- signing in ----
     @router.post("/auth/signup", dependencies=changes)
-    async def signup(body: Credentials, request: Request, response: Response, acc: Acc):
+    async def signup(body: SignupBody, request: Request, response: Response, acc: Acc):
         token = await acc.signup(body.email, body.password, client(request))
         if token is None:
             return {"status": "check_email"}
@@ -146,11 +147,6 @@ def create_account_router(get_state: Callable[[], Any]) -> APIRouter:
         drop_session(request, response)
         return {"status": "signed_out"}
 
-    @router.post("/auth/verify", dependencies=changes)
-    async def verify(body: TokenBody, acc: Acc):
-        await acc.verify(body.token)
-        return {"status": "verified"}
-
     @router.post("/auth/forgot", dependencies=changes)
     async def forgot(body: EmailBody, request: Request, acc: Acc):
         await acc.forgot(body.email, client(request))
@@ -158,9 +154,9 @@ def create_account_router(get_state: Callable[[], Any]) -> APIRouter:
 
     @router.post("/auth/reset", dependencies=changes)
     async def reset(body: ResetBody, request: Request, response: Response, acc: Acc):
-        await acc.reset(body.token, body.password)
+        keys = await acc.reset(body.token, body.password)
         drop_session(request, response)
-        return {"status": "reset"}
+        return {"status": "reset", "active_keys": keys}
 
     # ---- the account ----
     @router.get("/me")
@@ -177,7 +173,6 @@ def create_account_router(get_state: Callable[[], Any]) -> APIRouter:
             store.usage(claims_scope(owner), month_of(now)),
             store.usage(checks_scope(owner), day_of(now)),
         )
-        reset = now + timedelta(seconds=seconds_until_next_month(now))
         return {
             "user": {"email": user.email, "created_at": user.created_at},
             "plan": plan_json(plan),
@@ -185,7 +180,7 @@ def create_account_router(get_state: Callable[[], Any]) -> APIRouter:
                 "month": month_of(now),
                 "claims_used": claims,
                 "claims_remaining": max(0, plan.monthly_claims - claims),
-                "claims_reset_at": reset.isoformat(timespec="minutes"),
+                "claims_reset_at": next_month(now).isoformat(timespec="minutes"),
                 "checks_today": checks,
                 "checks_remaining_today": max(0, plan.daily_checks - checks),
             },
@@ -201,8 +196,10 @@ def create_account_router(get_state: Callable[[], Any]) -> APIRouter:
     @router.post("/account/password", dependencies=changes)
     async def change_password(body: NewPasswordBody, request: Request, acc: Acc, user: Me):
         session = request.cookies.get(COOKIE) or ""
-        await acc.change_password(user, body.current_password, body.new_password, keep=session)
-        return {"status": "changed"}
+        keys = await acc.change_password(
+            user, body.current_password, body.new_password, keep=session
+        )
+        return {"status": "changed", "active_keys": keys}
 
     @router.delete("/account", dependencies=changes)
     async def delete_account(

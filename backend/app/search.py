@@ -16,6 +16,7 @@ from .reliability import domain_reliability
 from .schemas import Reliability, Source
 from .store import Store
 from .trace import cache_scope, count_search_credits, may_use_cache
+from .usage import day_of
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +38,7 @@ TRANSIENT_SEARCH_ERRORS = (
 FATAL_SEARCH_ERRORS = (InvalidAPIKeyError, ForbiddenError)
 EXTRACT_FAILED = "Could not read that page. Try pasting the text instead."
 RAW_CACHE_CHARS = 50_000  # cleaned page text kept per search result (cache size bound)
+RAW_INPUT_CHARS = 8 * RAW_CACHE_CHARS  # page text read at all; menus and links are then dropped
 PASSAGE_SEP = "\n[...]\n"
 # Soft ranking preference: added to Tavily's 0..1 relevance score.
 TIER_BONUS: dict[Reliability, float] = {"high": 0.15, "medium": 0.05, "unknown": 0.0, "low": -0.15}
@@ -155,15 +157,17 @@ def url_date(url: str, today: date | None = None) -> str | None:
     )
 
 
-_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+# No part may match "[": every attempt then ends at the next "[", so the time grows with the length
+# of the page and not with its square, whatever a hostile page contains.
+_IMAGE = re.compile(r"!\[[^\[\]]*\]\([^)\[]*\)")
+_LINK = re.compile(r"\[([^\[\]]*)\]\([^)\[]*\)")
 _NAV_LEFTOVER = re.compile(r"[\s*\-+|•·>#,]*")
 
 
 def clean_markdown(text: str) -> str:
     """Drop images and lines that are only links (menus, footers); keep link text elsewhere."""
     lines = []
-    for line in _IMAGE.sub("", text).splitlines():
+    for line in _IMAGE.sub("", text[:RAW_INPUT_CHARS]).splitlines():
         if (
             not line.lstrip().startswith("#")
             and _LINK.search(line)
@@ -371,10 +375,12 @@ class Search:
         return params
 
     def _cache_key(self, query: str, params: dict[str, Any]) -> str:
-        """Every request parameter is part of the key, plus a version for the cached shape, and
-        the customer when cached results may not be shared between customers."""
+        """Every request parameter is part of the key, plus a version for the cached shape, the
+        day (a search for "record high today" is another one tomorrow), and the customer when
+        cached results may not be shared between customers."""
         scope = {"scope": s} if (s := cache_scope()) else {}
-        blob = json.dumps({"q": query, "v": 4, **params, **scope}, sort_keys=True)
+        day = day_of(self.store.now())
+        blob = json.dumps({"q": query, "v": 5, "day": day, **params, **scope}, sort_keys=True)
         return hashlib.sha256(blob.encode()).hexdigest()
 
     async def search_web(self, query: str) -> list[RawResult]:

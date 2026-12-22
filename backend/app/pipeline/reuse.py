@@ -3,7 +3,11 @@
 Two things are kept, both in the store's result cache:
 - the claims found in a text, for the rest of the day (relative dates depend on the day);
 - the full result of a claim (verdict, evidence, sources): a week for settled facts, a few hours
-  for recent events and for UNVERIFIED, where new evidence may appear.
+  for recent events and for UNVERIFIED, where new evidence may appear. A claim that says "today"
+  or "this year" means something else tomorrow, so its result ends with the day (UTC).
+
+Not kept: failed claims, results without usable evidence, and everything from a check in which a
+search or model call failed, because its evidence may be one-sided.
 
 A key holds everything that could change the answer: the words of the claim, the language, the
 search mode, the models, the pipeline settings and the text of every prompt. Changing any of
@@ -13,6 +17,7 @@ them starts a fresh cache. Reused results carry the date they were checked (`cac
 import hashlib
 import json
 import logging
+import re
 import unicodedata
 from contextlib import suppress
 from functools import lru_cache
@@ -21,7 +26,8 @@ from typing import TYPE_CHECKING
 from pydantic import ValidationError
 
 from ..schemas import ClaimExtraction, ClaimResult, ExtractedClaim, SearchMode
-from ..trace import cache_scope
+from ..trace import cache_scope, is_degraded
+from ..usage import seconds_until_utc_midnight
 from .evidence import usable
 from .ingest import PROMPTS_DIR
 
@@ -30,7 +36,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-VERSION = 1  # raise it when a code change (not a prompt or a setting) changes results
+VERSION = 2  # raise it when a code change (not a prompt or a setting) changes results
 EXTRACTION_HOURS = 24
 QUOTE_MARKS = str.maketrans({"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'"})
 
@@ -43,11 +49,29 @@ def _prompts_fingerprint() -> str:
     return digest.hexdigest()
 
 
+# The prompt asks the model for this too, in any language; it is cheap to be sure in English.
+RELATIVE_DATE = re.compile(
+    r"\b(today|tonight|yesterday|tomorrow|now|nowadays|currently|recently|ago|so far"
+    r"|(this|last|next|past|current|previous|coming) "
+    r"(\w+ )?(day|night|week|weekend|month|quarter|season|year|decade|century)s?"
+    r"|(this|last|next) (spring|summer|autumn|fall|winter|\w+day))\b",
+    re.IGNORECASE,
+)
+
+
 def normalize_claim(text: str) -> str:
-    """The same key for a claim typed with other capitals, spacing, quote marks or a missing full
-    stop. Everything else counts: ".5%" is not "5%", and "5!" is not "5"."""
-    text = unicodedata.normalize("NFC", text).translate(QUOTE_MARKS).casefold()
-    return " ".join(text.split()).strip("\"' ").rstrip(".…\"' ")
+    """The same key for a claim with other spacing or quote marks, in quotes, or without its full
+    stop. Everything else counts, capitals too: "Co" is not "CO", 5 mW is not 5 MW, ".5%" is not
+    "5%", and "0.999..." is not "0.999"."""
+    text = " ".join(unicodedata.normalize("NFC", text).translate(QUOTE_MARKS).split())
+    text = _without_full_stop(text)
+    if len(text) > 2 and text[0] == text[-1] and text[0] in "\"'" and text[0] not in text[1:-1]:
+        text = _without_full_stop(text[1:-1].strip())
+    return text
+
+
+def _without_full_stop(text: str) -> str:
+    return text[:-1] if text.endswith(".") and not text.endswith("..") else text
 
 
 def _key(kind: str, deps: "Deps", **parts: object) -> str:
@@ -64,6 +88,8 @@ def _key(kind: str, deps: "Deps", **parts: object) -> str:
                  s.news_queries_per_claim, s.news_min_sources, s.news_fetch_pages],
         "limits": [s.max_claims, s.queries_per_claim, s.max_sources_per_claim,
                    s.max_sources_per_domain, s.source_chars, s.max_extra_queries],
+        # So that shortening a lifetime, or setting it to 0, also ends what is already stored.
+        "hours": [s.claim_cache_hours, s.claim_cache_hours_recent],
         "scope": cache_scope(),
         **parts,
     }  # fmt: skip
@@ -107,14 +133,20 @@ async def get_claim(key: str, claim: ExtractedClaim, deps: "Deps") -> ClaimResul
     return None
 
 
-async def put_claim(key: str, result: ClaimResult, *, recent: bool, deps: "Deps") -> None:
-    """`recent`: the claim is about a recent event. Results without usable evidence are not kept:
-    the next check may find some."""
-    if result.failed or not usable(result.evidence):
+async def put_claim(
+    key: str, result: ClaimResult, *, recent: bool, relative_date: bool, day: str, deps: "Deps"
+) -> None:
+    """`recent`: the claim is about a recent event. `relative_date`: the model found words like
+    "today" in it. `day`: the date the check started on, as the models were told."""
+    if result.failed or not usable(result.evidence) or is_degraded():
         return
     s = deps.settings
     short = recent or result.result.final.label == "UNVERIFIED"
     hours = s.claim_cache_hours_recent if short else s.claim_cache_hours
+    if recent or relative_date or RELATIVE_DATE.search(result.text):
+        if deps.today() != day:
+            return
+        hours = min(hours, seconds_until_utc_midnight(deps.store.now()) / 3600)
     stored = result.model_copy(update={"cached_at": deps.store.now().isoformat()})
     await _put(key, stored.model_dump_json(), hours, deps)
 

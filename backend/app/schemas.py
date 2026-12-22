@@ -35,6 +35,11 @@ class QueryPlan(BaseModel):
         description="True if the claim is about a recent or ongoing event (news), false if it "
         "is a settled fact",
     )
+    relative_date: bool = Field(
+        default=False,
+        description="True if the claim has words whose meaning depends on today's date, such as "
+        "'today', 'yesterday', 'this year', 'last month', 'currently', in any language",
+    )
 
 
 class SourceAssessment(BaseModel):

@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from ..schemas import Evidence, JuryResult, Source, Verdict
-from ..trace import Trace
+from ..trace import Trace, mark_degraded
 from .evidence import assess_evidence, find_sources, usable
 from .ingest import defuse, load_prompt, render, system_prompt
 from .verdict import post_check, render_evidence, verdict
@@ -58,6 +58,7 @@ async def _extra_round(
     except Exception:  # noqa: BLE001 - the extra round is optional; the claim must not fail
         log.warning("claim %s: extra round failed; ruling on existing evidence", claim_id,
                     exc_info=True)  # fmt: skip
+        mark_degraded()
         return sources, evidence, 0
     new_usable = len(usable(evidence + new_evidence)) - len(usable(evidence))
     return sources + new_sources, evidence + new_evidence, new_usable

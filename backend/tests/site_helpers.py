@@ -1,5 +1,6 @@
 """Helpers for tests that use the website's HTTP API with accounts."""
 
+import asyncio
 import re
 from datetime import UTC, datetime
 
@@ -27,12 +28,10 @@ class Mailbox:
             raise MailError("SMTPServerDisconnected")
         self.sent.append((to, subject, text))
 
-    def token(self, page: str) -> str:
-        """The token in the newest email that links to this page."""
-        for _, _, text in reversed(self.sent):
-            if m := re.search(rf"https://verity\.example/{page}#token=(\S+)", text):
-                return m[1]
-        raise AssertionError(f"no {page} link was sent")
+    def tokens(self) -> list[str]:
+        """The tokens of all links that let someone choose a password, oldest first."""
+        link = re.compile(r"https://verity\.example/reset-password#token=(\S+)")
+        return [m[1] for _, _, text in self.sent if (m := link.search(text))]
 
 
 class Site:
@@ -81,13 +80,34 @@ class Site:
     def login(self, email: str = EMAIL, password: str = PASSWORD, **kw):
         return self.post("/auth/login", {"email": email, "password": password}, **kw)
 
+    def forgot(self, email: str = EMAIL, **kw):
+        r = self.post("/auth/forgot", {"email": email}, **kw)
+
+        async def all_sent():
+            await asyncio.gather(*self.app.state.accounts.sending)
+
+        self.db(all_sent)  # the mail is sent after the answer
+        return r
+
+    def choose_password(self, password: str = PASSWORD, token: str | None = None, **kw):
+        """Follow a link from an email, by default the newest one."""
+        body = {"token": token or self.mail.tokens()[-1], "password": password}
+        return self.post("/auth/reset", body, **kw)
+
     def me(self, client=None) -> dict:
         r = self.get("/me", client)
         assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
         return r.json()
 
     def check(self, client=None, **headers):
-        return self.post("/checks", {"text": GOOD_TEXT}, client=client, **headers)
+        """Start a check and wait until it has ended."""
+        r = self.post("/checks", {"text": GOOD_TEXT}, client=client, **headers)
+
+        async def all_ended():
+            await asyncio.gather(*self.app.state.tasks)
+
+        self.db(all_ended)
+        return r
 
 
 ADMIN_HEADERS = {"Authorization": f"Bearer {ADMIN}"}

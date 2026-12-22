@@ -1,3 +1,4 @@
+import asyncio
 import smtplib
 from datetime import timedelta
 from types import SimpleNamespace
@@ -9,9 +10,12 @@ from test_config_trace_schemas import settings as make_plain_settings
 
 from app import accounts as accounts_module
 from app import mailer as mailer_module
-from app.accounts import AccountError, normalize_email
+from app.accounts import AccountError, Accounts, normalize_email
 from app.mailer import MailError, SmtpMailer
 from app.passwords import hash_now, matches_now, password_problem
+from app.plans import load_plans
+from app.schemas import CheckRecord
+from app.usage import Refused, member_quota
 
 NEW_PASSWORD = "another good one"
 
@@ -320,7 +324,9 @@ def test_changing_the_password_signs_out_other_devices(open_site):
     assert site.post("/account/password", weak).status_code == 400
     assert site.me(phone)["user"]
     body["current_password"] = PASSWORD
-    assert site.post("/account/password", body).json() == {"status": "changed"}
+    site.post("/account/keys", {"name": "app"})
+    changed = site.post("/account/password", body).json()
+    assert changed == {"status": "changed", "active_keys": 1}  # the page mentions the key
     assert site.me()["user"] and site.me(phone) == {"user": None}
     assert site.login(client=phone).status_code == 401
     assert site.login(password=NEW_PASSWORD, client=phone).status_code == 200
@@ -344,26 +350,24 @@ def test_deleting_the_account_removes_what_it_stored(open_site):
 
 
 # ---- with email
-def test_a_new_address_must_be_confirmed_before_signing_in(open_site):
+def test_a_new_account_gets_its_password_from_the_emailed_link(open_site):
     site = open_site(mailbox=Mailbox())
-    r = site.signup()
+    r = site.post("/auth/signup", {"email": EMAIL})
     assert r.json() == {"status": "check_email"} and "set-cookie" not in r.headers
     [(to, subject, text)] = site.mail.sent
-    assert to == EMAIL and "Confirm" in subject and PASSWORD not in text
-    r = site.login()
-    assert r.status_code == 403 and len(site.mail.sent) == 2  # with a new link
-    token = site.mail.token("verify-email")
-    assert site.post("/auth/reset", {"token": token, "password": NEW_PASSWORD}).status_code == 400
-    r = site.post("/auth/verify", {"token": token})
-    assert r.json() == {"status": "verified"} and "set-cookie" not in r.headers
-    assert site.post("/auth/verify", {"token": token}).status_code == 400  # works once
+    assert to == EMAIL and "Finish" in subject and "24 hours" in text
+    assert site.login(password="").status_code == 400  # there is no password yet
+    assert site.login().status_code == 401
+    r = site.choose_password()
+    assert r.json() == {"status": "reset", "active_keys": 0} and site.me() == {"user": None}
+    assert site.choose_password().status_code == 400  # a link works once
     assert site.login().status_code == 200
 
 
 def test_signing_up_twice_reveals_nothing_and_changes_nothing(open_site):
     site = open_site(mailbox=Mailbox())
     first = site.signup()
-    site.post("/auth/verify", {"token": site.mail.token("verify-email")})
+    site.choose_password()
     again = site.signup(password=NEW_PASSWORD)  # someone else, who knows only the address
     assert (first.status_code, first.json()) == (again.status_code, again.json())
     assert "already" in site.mail.sent[-1][1]
@@ -371,34 +375,73 @@ def test_signing_up_twice_reveals_nothing_and_changes_nothing(open_site):
     assert site.login().status_code == 200
 
 
-def test_the_owner_of_the_mailbox_wins_over_whoever_signed_up_first(open_site):
+def test_only_the_owner_of_the_mailbox_can_set_a_password(open_site):
+    """Whoever signs up first with someone else's address gains nothing, whichever of the
+    emails the owner opens."""
     site = open_site(mailbox=Mailbox())
-    site.signup(password="the squatters password")
-    site.signup()
-    token = site.mail.token("reset-password")
-    assert site.post("/auth/reset", {"token": token, "password": PASSWORD}).status_code == 200
+    for _ in range(4):  # also uses up the mails for this address
+        site.signup(password="the squatters password")
+        assert site.login(password="the squatters password").status_code == 401
+    assert site.signup().json() == {"status": "check_email"}
+    first, *_ = site.mail.tokens()
+    assert site.choose_password(token=first).status_code == 200
     assert site.login(password="the squatters password").status_code == 401
     assert site.login().status_code == 200
-    assert site.post("/auth/verify", {"token": site.mail.token("verify-email")}).status_code == 400
+
+
+def test_a_refused_sign_in_says_nothing_about_the_address(open_site):
+    site = open_site(mailbox=Mailbox())
+    site.signup("new@example.com")
+    site.signup()
+    site.choose_password()
+    answers = {
+        (r.status_code, r.json()["detail"])
+        for r in (
+            site.login("nobody@example.com", client=site.browser()),
+            site.login("new@example.com", client=site.browser()),  # signed up, no password yet
+            site.login(password="a wrong password", client=site.browser()),
+        )
+    }
+    assert len(answers) == 1 and answers.pop()[0] == 401
+
+
+def test_an_address_from_before_email_was_on_is_confirmed_by_a_link(open_site):
+    """Until then anyone could have registered it, so its password, sessions and keys end."""
+    site = open_site(mailbox=Mailbox())
+    accounts = site.app.state.accounts
+    accounts.mailer = None
+    site.signup(password="the squatters password")
+    key = site.post("/account/keys", {"name": "app"}).json()["key"]
+    accounts.mailer = site.mail
+    wrong = site.login(client=site.browser())
+    unconfirmed = site.login(password="the squatters password", client=site.browser())
+    assert (wrong.status_code, wrong.json()) == (unconfirmed.status_code, unconfirmed.json())
+    site.forgot()
+    assert site.choose_password().json() == {"status": "reset", "active_keys": 0}
+    assert site.me() == {"user": None}
+    bearer = {"Authorization": f"Bearer {key}"}
+    assert site.client.get("/v1/usage", headers=bearer).status_code == 401
+    assert site.login().status_code == 200
 
 
 def test_password_reset(open_site):
     site = open_site(mailbox=Mailbox())
     site.signup()
-    site.post("/auth/verify", {"token": site.mail.token("verify-email")})
+    site.choose_password()
     site.login()
+    site.post("/account/keys", {"name": "app"})
     other = site.browser()
-    known = site.post("/auth/forgot", {"email": EMAIL}, client=other)
-    unknown = site.post("/auth/forgot", {"email": "nobody@example.com"}, client=other)
+    known = site.forgot(client=other)
+    unknown = site.forgot("nobody@example.com", client=other)
     assert known.json() == unknown.json() == {"status": "check_email"}
     assert [to for to, *_ in site.mail.sent] == [EMAIL, EMAIL]
-    token = site.mail.token("reset-password")
-    weak = site.post("/auth/reset", {"token": token, "password": "short"}, client=other)
+    weak = site.choose_password("short", client=other)
     assert weak.status_code == 400 and "characters" in weak.json()["detail"]
-    good = {"token": token, "password": NEW_PASSWORD}
-    assert site.post("/auth/reset", good, client=other).json() == {"status": "reset"}
+    # The page then says that one API key still works.
+    good = site.choose_password(NEW_PASSWORD, client=other)
+    assert good.json() == {"status": "reset", "active_keys": 1}
     assert site.me() == {"user": None}  # signed out everywhere
-    assert site.post("/auth/reset", good, client=other).status_code == 400
+    assert site.choose_password(NEW_PASSWORD, client=other).status_code == 400
     assert site.login(password=NEW_PASSWORD).status_code == 200
 
 
@@ -406,23 +449,75 @@ def test_links_expire(open_site):
     site = open_site(mailbox=Mailbox())
     site.signup()
     now = site.store.now()
-    token = site.mail.token("verify-email")
-    site.set_time(now + timedelta(hours=25))
-    assert site.post("/auth/verify", {"token": token}).status_code == 400
-    site.post("/auth/forgot", {"email": EMAIL})
-    reset = {"token": site.mail.token("reset-password"), "password": NEW_PASSWORD}
-    site.set_time(now + timedelta(hours=26, minutes=1))
-    assert site.post("/auth/reset", reset).status_code == 400
+    site.set_time(now + timedelta(hours=24, minutes=1))
+    assert site.choose_password().status_code == 400
+    site.forgot()
+    site.set_time(now + timedelta(hours=25, minutes=2))
+    assert site.choose_password().status_code == 400
+
+
+def test_a_thief_with_the_password_cannot_stop_the_owners_reset(open_site):
+    site = open_site(mailbox=Mailbox())
+    site.signup()
+    site.choose_password()
+    thief = site.browser()
+    site.login(client=thief)
+    site.forgot()
+    body = {"current_password": PASSWORD, "new_password": NEW_PASSWORD}
+    assert site.post("/account/password", body, client=thief).status_code == 200
+    assert site.choose_password("the owners password").status_code == 200  # the link still works
+    assert site.me(thief) == {"user": None}
+
+
+def test_a_reset_beats_what_is_already_under_way(open_site, monkeypatch):
+    """The old password was right when it was checked, but not any more when it is acted on."""
+    site = open_site(mailbox=Mailbox())
+    site.signup()
+    site.choose_password()
+    site.login()
+    accounts, real = site.app.state.accounts, accounts_module.password_matches
+
+    def reset_after_the_check(new_password):
+        async def matches(*args):
+            ok = await real(*args)
+            monkeypatch.setattr(accounts_module, "password_matches", real)
+            await accounts.reset(site.mail.tokens()[-1], new_password)
+            return ok
+
+        monkeypatch.setattr(accounts_module, "password_matches", matches)
+
+    site.forgot()
+    reset_after_the_check("the owners password")
+    r = site.login(client=site.browser())
+    assert r.status_code == 401 and "set-cookie" not in r.headers
+
+    site.login(password="the owners password")
+    site.forgot()
+    reset_after_the_check("the owners next one")
+    body = {"current_password": "the owners password", "new_password": NEW_PASSWORD}
+    assert site.post("/account/password", body).status_code == 401
+    assert site.login(password=NEW_PASSWORD).status_code == 401
+    assert site.login(password="the owners next one").status_code == 200
 
 
 def test_nobody_can_flood_a_mailbox(open_site):
     site = open_site(mailbox=Mailbox())
     site.signup()
     for i in range(6):
-        assert site.post("/auth/forgot", {"email": EMAIL}, ip=f"3.3.3.{i}").status_code == 200
+        assert site.forgot(ip=f"3.3.3.{i}").status_code == 200
     assert len(site.mail.sent) == 3
-    codes = [site.post("/auth/forgot", {"email": f"u{i}@x.com"}).status_code for i in range(11)]
+    codes = [site.forgot(f"u{i}@x.com").status_code for i in range(11)]
     assert codes == [200] * 10 + [429]
+
+
+def test_asking_for_links_counts_the_same_for_an_unknown_address(open_site):
+    """Or signing up would send no mail for a known address and one for an unknown one, and the
+    time that takes would tell which it is."""
+    site = open_site(mailbox=Mailbox())
+    for i in range(3):
+        site.forgot("nobody@example.com", ip=f"3.3.3.{i}")
+    site.signup("nobody@example.com")
+    assert site.mail.sent == []
 
 
 def test_a_broken_mail_server(open_site):
@@ -431,11 +526,10 @@ def test_a_broken_mail_server(open_site):
     r = site.signup()
     assert r.status_code == 502 and "email" in r.json()["detail"]
     # must look the same as for an address without an account
-    assert site.post("/auth/forgot", {"email": EMAIL}).status_code == 200
+    assert site.forgot().status_code == 200
     site.mail.broken = False
     site.signup()  # trying again sends a link that lets them in
-    reset = {"token": site.mail.token("reset-password"), "password": PASSWORD}
-    assert site.post("/auth/reset", reset).status_code == 200
+    assert site.choose_password().status_code == 200
     assert site.login().status_code == 200
 
 
@@ -514,3 +608,65 @@ def test_https_is_read_from_the_first_proxy():
 
     assert is_https(request("https")) and is_https(request("http", "https, http"))
     assert not is_https(request("http")) and not is_https(request("https", "http"))
+
+
+# ---- while an account is being deleted
+def account_id(site) -> str:
+    [(user_id,)] = site.db(site.store.db.all, "SELECT id FROM users")
+    return user_id
+
+
+async def test_nothing_is_left_behind_by_a_request_that_was_under_way(any_store, monkeypatch):
+    monkeypatch.setattr("app.passwords.LOG_N", 4)
+    accounts = Accounts(any_store, make_plain_settings())
+    for i in range(12):
+        token = await accounts.signup(f"u{i}@example.com", PASSWORD, f"1.1.1.{i}")
+        user = await accounts.user_for(token)
+        record = CheckRecord(id=f"c{i}", created_at="2026-12-22", status="queued",
+                             input_type="text", input_preview="private")  # fmt: skip
+        quota = member_quota(accounts.settings, user.id, load_plans()["free"])
+        jobs = [
+            any_store.admit(record, quota, 3),
+            accounts.create_key(user, "app", load_plans()["free"]),
+            accounts.delete(user),
+        ]
+        await asyncio.gather(*jobs[i % 3 :], *jobs[: i % 3], return_exceptions=True)
+        left = await any_store.db.one("SELECT COUNT(*) FROM users WHERE id = ?", (user.id,))
+        checks = await any_store.db.one("SELECT COUNT(*) FROM checks")
+        keys = await any_store.db.one("SELECT COUNT(*) FROM api_keys")
+        if left[0]:  # the check came first, so the account could not be deleted yet
+            assert checks[0] == 1
+            await any_store.fail_unfinished()
+            await accounts.delete(user)
+        else:
+            assert (checks[0], keys[0]) == (0, 0)
+
+
+async def test_a_deleted_account_gets_no_new_check_or_key(any_store, monkeypatch):
+    monkeypatch.setattr("app.passwords.LOG_N", 4)
+    accounts = Accounts(any_store, make_plain_settings())
+    user = await accounts.user_for(await accounts.signup(EMAIL, PASSWORD, "1.1.1.1"))
+    await accounts.delete(user)
+    record = CheckRecord(id="c", created_at="2026-12-22", status="queued", input_type="text",
+                         input_preview="private")  # fmt: skip
+    with pytest.raises(Refused) as refused:
+        quota = member_quota(accounts.settings, user.id, load_plans()["free"])
+        await any_store.admit(record, quota, 3)
+    assert refused.value.status == 401 and refused.value.headers == {}
+    with pytest.raises(AccountError) as error:
+        await accounts.create_key(user, "app", load_plans()["free"])
+    assert error.value.status == 401
+    assert await any_store.get_check("c") is None and await any_store.list_api_keys() == []
+
+
+def test_a_check_that_died_does_not_block_deleting_the_account(open_site):
+    site = open_site()
+    site.signup()
+    record = CheckRecord(id="c", created_at="2026-12-22", status="running", input_type="text",
+                         input_preview="x")  # fmt: skip
+    quota = member_quota(site.app.state.settings, account_id(site), load_plans()["free"])
+    site.db(site.store.admit, record, quota, 3)
+    assert site.delete("/account", {"password": PASSWORD}).status_code == 409
+    now = site.store.now()
+    site.set_time(now + timedelta(seconds=301))
+    assert site.delete("/account", {"password": PASSWORD}).status_code == 200

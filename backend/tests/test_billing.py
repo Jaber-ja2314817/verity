@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import json
@@ -9,7 +10,8 @@ from site_helpers import EMAIL, PASSWORD
 from test_config_trace_schemas import BILLING
 from test_config_trace_schemas import settings as plain_settings
 
-from app.billing import Paddle, money, parse_event, signature_ok
+from app.accounts import AccountError
+from app.billing import Billing, Paddle, money, parse_event, signature_ok
 from app.plans import load_plans
 
 SECRET = BILLING["paddle_webhook_secret"]
@@ -64,19 +66,37 @@ class FakePaddle:
         self.requests: list[tuple[str, str, dict]] = []
         self.error: Exception | tuple[int, dict] | None = None
         self.result = {"action": "charge", "amount": "2450", "currency_code": "USD"}
+        self.transactions: dict[str, dict] = {}
+        self.slow_s = 0.0
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    async def handle(self, request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(self.slow_s)
+        return self.answer(request)
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == "Bearer k"
         assert request.headers["paddle-version"] == "1"
         assert request.url.host == "sandbox-api.paddle.com"
         path = request.url.path
-        self.requests.append((request.method, path, json.loads(request.content)))
+        body = json.loads(request.content) if request.content else {}
+        self.requests.append((request.method, path, body))
         if isinstance(self.error, Exception):
             raise self.error
         if self.error:
             return httpx.Response(self.error[0], json=self.error[1])
         if path == "/transactions":
-            return httpx.Response(201, json={"data": {"id": "txn_1"}})
+            id_ = f"txn_{len(self.transactions) + 1}"
+            self.transactions[id_] = {"id": id_, "status": "draft", "subscription_id": None, **body}
+            return httpx.Response(201, json={"data": self.transactions[id_]})
+        if path.startswith("/transactions/"):
+            found = self.transactions.get(path.removeprefix("/transactions/"))
+            if found is None:
+                return httpx.Response(404, json={"error": {"code": "not_found"}})
+            if request.method == "PATCH":
+                if found["status"] not in ("draft", "ready"):
+                    return httpx.Response(400, json={"error": {"code": "transaction_immutable"}})
+                found.update(body)
+            return httpx.Response(200, json={"data": found})
         if path.endswith("/preview"):
             return httpx.Response(200, json={"data": {"update_summary": {"result": self.result}}})
         if path.endswith("/portal-sessions"):
@@ -212,6 +232,108 @@ def test_buying_a_plan(shop):
         "period_end": "2027-01-22T00:00:00.000000+00:00", "ends_at": None,
     }  # fmt: skip
     assert shop.post("/billing/checkout", {"plan": "pro"}).status_code == 409
+
+
+def test_an_account_has_one_open_checkout(shop):
+    """Two tabs, both paid, would be two plans that are both charged every month."""
+    first = shop.post("/billing/checkout", {"plan": "plus"}).json()
+    assert shop.post("/billing/checkout", {"plan": "plus"}).json() == first
+    assert shop.post("/billing/checkout", {"plan": "pro"}).json() == first  # now about Pro
+    assert list(shop.paddle.transactions) == ["txn_1"]
+    assert shop.paddle.transactions["txn_1"]["items"] == [{"price_id": "pri_2", "quantity": 1}]
+
+
+def test_paid_but_not_reported_yet(shop):
+    """Between the payment and Paddle's webhook a second checkout would sell a second plan."""
+    shop.post("/billing/checkout", {"plan": "plus"})
+    shop.paddle.transactions["txn_1"] |= {"status": "paid"}
+    r = shop.post("/billing/checkout", {"plan": "plus"})
+    assert r.status_code == 409 and "being processed" in r.json()["detail"]
+    shop.paddle.transactions["txn_1"] |= {"status": "completed", "subscription_id": "sub_1"}
+    assert shop.post("/billing/checkout", {"plan": "plus"}).status_code == 409
+    shop.subscribed()
+    assert "already have a plan" in shop.post("/billing/checkout", {"plan": "pro"}).text
+    # That subscription is known and over: buying again starts a new transaction.
+    shop.subscribed("canceled", at=START + timedelta(days=1))
+    r = shop.post("/billing/checkout", {"plan": "plus"})
+    assert r.json()["url"].endswith("_ptxn=txn_2")
+
+
+@pytest.mark.parametrize("gone", ["canceled", None])
+def test_a_checkout_that_is_gone_is_replaced(shop, gone):
+    shop.post("/billing/checkout", {"plan": "plus"})
+    if gone:
+        shop.paddle.transactions["txn_1"]["status"] = gone
+    else:  # for example made in the sandbox, before the switch to production
+        shop.paddle.transactions = {"other": {}, "txn_x": {}}
+    r = shop.post("/billing/checkout", {"plan": "plus"})
+    assert r.status_code == 200 and not r.json()["url"].endswith("_ptxn=txn_1")
+
+
+def test_a_checkout_paddle_will_not_change_is_replaced(shop):
+    shop.post("/billing/checkout", {"plan": "plus"})
+    real = shop.paddle.answer
+
+    def locked(request):
+        if request.method == "PATCH":
+            return httpx.Response(400, json={"error": {"code": "transaction_locked"}})
+        return real(request)
+
+    shop.paddle.answer = locked
+    r = shop.post("/billing/checkout", {"plan": "pro"})
+    assert r.json()["url"].endswith("_ptxn=txn_2")
+
+
+async def test_two_checkouts_at_once_make_one_transaction(any_store):
+    fake = FakePaddle()
+    fake.slow_s = 0.05
+    billing = Billing(any_store, plain_settings(**BILLING), fake.client())
+    asked = [billing.checkout("u", "plus") for _ in range(4)]
+    results = await asyncio.gather(*asked, return_exceptions=True)
+    urls = [r for r in results if isinstance(r, str)]
+    busy = [r for r in results if isinstance(r, AccountError)]
+    assert len(urls) == 1 and [e.status for e in busy] == [429] * 3
+    assert await billing.checkout("u", "plus") == urls[0] and len(fake.transactions) == 1
+
+
+def test_a_cancelled_plan_ends_without_a_last_webhook(shop):
+    end = {"action": "cancel", "effective_at": "2027-01-22T00:00:00Z"}
+    shop.subscribed(scheduled_change=end)
+    shop.set_time(datetime(2027, 1, 24, 12, tzinfo=UTC))
+    shop.login()
+    assert shop.me()["plan"]["id"] == "plus"  # a late webhook costs nobody their plan
+    shop.set_time(datetime(2027, 1, 25, 12, tzinfo=UTC))
+    assert shop.me()["plan"]["id"] == "free"
+
+
+def test_plans_bought_in_the_sandbox_end_when_selling_starts(shop):
+    """Anyone can pay there with a test card."""
+    shop.subscribed()
+    billing = Billing(shop.store, plain_settings(**BILLING), shop.paddle.client())
+    assert shop.db(billing.plan, shop.user_id).id == "plus"
+    live = plain_settings(**BILLING, paddle_environment="production")
+    billing = Billing(shop.store, live, Paddle(live))
+    plan, subscription = shop.db(billing.current, shop.user_id)
+    assert plan.id == "free" and subscription is None
+
+
+def test_a_subscription_that_will_be_charged_is_the_one_shown(shop, caplog):
+    """If an account does end up with two, the one to cancel must be reachable."""
+    end = {"action": "cancel", "effective_at": "2027-01-22T00:00:00Z"}
+    shop.subscribed(sub="sub_pro", price="pri_2", scheduled_change=end)
+    me = shop.subscribed(sub="sub_plus", at=START - timedelta(days=1))
+    assert me["plan"]["id"] == "pro" and me["subscription"]["plan_id"] == "plus"
+    shop.post("/billing/portal")
+    assert shop.paddle.requests[-1][2] == {"subscription_ids": ["sub_plus"]}
+    assert "ERROR" not in caplog.text  # only one of them is charged
+    shop.subscribed(sub="sub_pro", price="pri_2", at=START + timedelta(days=1))
+    assert "sub_pro" in caplog.text and "sub_plus" in caplog.text
+
+
+def test_a_charge_for_a_deleted_account_is_reported(shop, caplog):
+    shop.delete("/account", {"password": PASSWORD})
+    assert shop.deliver(event(user=shop.user_id)).status_code == 200
+    assert "sub_1" in caplog.text and "ERROR" in caplog.text
 
 
 def test_the_plans_limits_apply(shop):

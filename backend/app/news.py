@@ -22,6 +22,7 @@ from . import gdelt
 from .search import RAW_CACHE_CHARS, RawResult, Search, SearchUnavailable, iso_date
 from .store import Store
 from .trace import cache_scope, may_use_cache
+from .usage import day_of
 from .webpage import HEADERS, PageReader, PageRefused
 
 if TYPE_CHECKING:
@@ -54,11 +55,6 @@ class _HideApiKey(logging.Filter):
 
 
 logging.getLogger("httpx").addFilter(_HideApiKey())
-
-
-def news_credit(provider: str) -> dict[str, str] | None:
-    """The credit this provider's terms ask for next to its results: a name and a link."""
-    return gdelt.CREDIT if provider == "gdelt" else None
 
 
 def _rank_score(i: int) -> float:
@@ -193,12 +189,13 @@ class NewsSearch:
 
     def _cache_key(self, url: str, params: dict[str, Any]) -> str:
         """Every request parameter (but not the key, nor the start time, which always changes),
-        the settings that shape the results, and the customer when cached results may not be
-        shared between customers."""
+        the settings that shape the results, the day, and the customer when cached results may
+        not be shared between customers."""
         params = {k: v for k, v in params.items() if k not in ("apikey", "from")}
         scope = {"scope": s} if (s := cache_scope()) else {}
         blob = json.dumps(
-            {"u": url, "p": params, "v": 2, "pages": self.fetch_pages,
+            {"u": url, "p": params, "v": 3, "pages": self.fetch_pages,
+             "day": day_of(self.store.now()),
              "days": self.lookback_days, "n": self.max_results, **scope},
             sort_keys=True,
         )  # fmt: skip
@@ -287,7 +284,7 @@ def news_from_settings(s: "Settings", store: Store) -> TavilyNews | NewsSearch |
             max_results=min(s.news_max_results, TAVILY_MAX_RESULTS),
             raw_content=s.tavily_raw_content,
             chunks_per_source=s.tavily_chunks_per_source,
-            cache_hours=s.search_cache_hours,
+            cache_hours=s.evidence_cache_hours,
         )
     return NewsSearch(
         s.news_provider,
@@ -295,6 +292,6 @@ def news_from_settings(s: "Settings", store: Store) -> TavilyNews | NewsSearch |
         store,
         max_results=s.news_max_results,
         lookback_days=s.news_lookback_days,
-        cache_hours=s.search_cache_hours,
+        cache_hours=s.evidence_cache_hours,
         fetch_pages=s.news_fetch_pages,
     )

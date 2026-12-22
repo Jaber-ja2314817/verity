@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from tavily.errors import ForbiddenError, InvalidAPIKeyError, UsageLimitExceededError
@@ -123,6 +123,19 @@ async def test_cache_key_depends_on_every_param(store, a, b):
     client = FakeTavily({"results": []})
     await make(store, client, **a).search_web("q")
     await make(store, client, **b).search_web("q")
+    assert len(client.search_calls) == 2
+
+
+async def test_a_cached_search_is_not_reused_on_another_day(store):
+    """ "Record high today" is another search tomorrow."""
+    client = FakeTavily({"results": []})
+    search = make(store, client)
+    store.now = lambda: datetime(2026, 12, 31, 23, 59, tzinfo=UTC)
+    await search.search_web("record high today")
+    await search.search_web("record high today")
+    assert len(client.search_calls) == 1
+    store.now = lambda: datetime(2027, 1, 1, 0, 1, tzinfo=UTC)
+    await search.search_web("record high today")
     assert len(client.search_calls) == 2
 
 

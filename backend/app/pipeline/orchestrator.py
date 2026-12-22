@@ -23,7 +23,7 @@ from ..schemas import (
 )
 from ..search import IngestError, SearchUnavailable
 from ..store import Store
-from ..trace import Trace, use_trace
+from ..trace import Trace, mark_degraded, use_trace
 from . import reuse
 from .claims import extract_claims, select_claims
 from .evidence import (
@@ -80,11 +80,7 @@ async def run_check(check_id: str, req: CheckRequest, deps: Deps) -> None:
         started = time.perf_counter()
         record.status = "running"
         if not await deps.store.save_check(record):
-            # Another instance gave up on it while it waited here; its claims were given back.
-            stored = await deps.store.get_check(check_id)
-            message = (stored and stored.error) or GENERIC_MESSAGE
-            log.warning("check_id=%s was already finished; not running it", check_id)
-            deps.events.emit(check_id, "error", message=message)
+            await _given_up(check_id, deps)
             return
         trace = Trace(
             prices=deps.settings.prices,
@@ -116,12 +112,23 @@ async def run_check(check_id: str, req: CheckRequest, deps: Deps) -> None:
         record.totals = trace.totals() | {"duration_s": round(time.perf_counter() - started, 1)}
         record.status = "error" if error else "done"
         record.error = error
-        await deps.store.save_check(record)
+        if not await deps.store.save_check(record):
+            await _given_up(check_id, deps)
+            return
         if error:
             deps.events.emit(check_id, "error", message=error)
         else:
             deps.events.emit(check_id, "done", totals=record.totals)
         log.info("check_id=%s finished status=%s", check_id, record.status)
+
+
+async def _given_up(check_id: str, deps: Deps) -> None:
+    """Another instance took this check for dead, stored it as failed and gave its claims back.
+    The visitor must hear what the stored record says."""
+    stored = await deps.store.get_check(check_id)
+    log.warning("check_id=%s was already finished elsewhere", check_id)
+    message = (stored and stored.error) or GENERIC_MESSAGE
+    deps.events.emit(check_id, "error", message=message)
 
 
 async def _run(record: CheckRecord, req: CheckRequest, deps: Deps, trace: Trace) -> None:
@@ -198,8 +205,13 @@ async def _check_or_reuse(
     if not req.fresh and (found := await reuse.get_claim(key, claim, deps)):
         _emit_done(found, emit)
         return found
-    result, recent = await _check_claim(claim, language, req.mode, deps, trace, emit)
-    await reuse.put_claim(key, result, recent=recent, deps=deps)
+    day = deps.today()
+    result, recent, relative_date = await _check_claim(
+        claim, language, req.mode, deps, trace, emit
+    )
+    await reuse.put_claim(
+        key, result, recent=recent, relative_date=relative_date, day=day, deps=deps
+    )
     return result
 
 
@@ -212,6 +224,7 @@ def _emit_done(c: ClaimResult, emit: Callable[..., None]) -> None:
         debated=c.result.debated,
         rechecked=c.result.rechecked,
         cached_at=c.cached_at,
+        failed=c.failed,
     )
 
 
@@ -234,6 +247,7 @@ async def gather_sources(
             found = await find_news_sources(queries, deps, claim=claim.text)
         except NewsUnavailable as e:
             log.warning("claim %s: news search unavailable (%s); using web search", claim.id, e)
+            mark_degraded()
         else:
             if len(found) >= s.news_min_sources:
                 return found, "news"
@@ -250,6 +264,7 @@ async def gather_sources(
                 if not found:
                     raise
                 log.warning("claim %s: web top-up failed; using news sources only", claim.id)
+                mark_degraded()
                 return found, "news"
             return found + extra, ("mixed" if found and extra else "news" if found else "web")
     return await find_sources(queries, deps, claim=claim.text), "web"
@@ -262,10 +277,11 @@ async def _check_claim(
     deps: Deps,
     trace: Trace,
     emit: Callable[..., None],
-) -> tuple[ClaimResult, bool]:
-    """Steps 3-8 for one claim, in order. Also returns whether it is about a recent event."""
-    queries, time_sensitive = await plan_searches(claim, deps, trace)
-    news = wants_news(mode, time_sensitive, deps)
+) -> tuple[ClaimResult, bool, bool]:
+    """Steps 3-8 for one claim, in order. Also returns whether it is about a recent event and
+    whether it has words like "today" in it."""
+    queries, plan = await plan_searches(claim, deps, trace)
+    news = wants_news(mode, plan.time_sensitive, deps)
     emit("queries_planned", claim_id=claim.id, queries=[q.query for q in queries])
 
     sources, route = await gather_sources(claim, [q.query for q in queries], news, deps)
@@ -306,4 +322,4 @@ async def _check_claim(
         search=route,
     )
     _emit_done(checked, emit)
-    return checked, news or time_sensitive
+    return checked, news or plan.time_sensitive, plan.relative_date

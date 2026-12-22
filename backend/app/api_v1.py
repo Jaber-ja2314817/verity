@@ -36,7 +36,6 @@ from .usage import (
     checks_scope,
     claims_scope,
     day_of,
-    key_owner,
     key_quota,
     month_of,
 )
@@ -83,8 +82,9 @@ class V1Claim(BaseModel):
         "no real verdict and is not counted. The other claims of the check are fine"
     )
     checked_at: str = Field(
-        description="When the evidence was gathered. Earlier than the check itself when a recent "
-        "result for the same claim was reused; send fresh=true to avoid that"
+        description="When this claim was checked. Earlier than the check itself when a recent "
+        "result for the same claim was reused. Search results can be a few hours older still. "
+        "Send fresh=true to search again"
     )
     sources: list[V1Source]
 
@@ -199,11 +199,20 @@ async def _wait_until_finished(store: Any, check_id: str, seconds: float) -> Non
         await asyncio.sleep(WAIT_POLL_SECONDS)
 
 
+PlanOf = Callable[[Any, str], Awaitable[Plan]]
+
+
+async def quota_of_key(state: Any, key: ApiKey, plan_of: PlanOf) -> Quota:
+    """An account's key gets that account's plan; other keys have limits of their own."""
+    plan = await plan_of(state, key.user_id) if key.user_id else None
+    return key_quota(state.settings, key, plan)
+
+
 # ---- the public API ----
 def create_v1_app(
     get_state: Callable[[], Any],
     start: Callable[[Any, CheckRecord, CheckRequest], None],
-    plan_of: Callable[[Any, str], Awaitable[Plan]],
+    plan_of: PlanOf,
 ) -> FastAPI:
     api = FastAPI(title="Verity API", version="1.0", description=DESCRIPTION)
     bearer = HTTPBearer(auto_error=False, description="Your Verity API key (vrt_...)")
@@ -223,10 +232,7 @@ def create_v1_app(
         return key
 
     async def quota_for(key: ApiKey) -> Quota:
-        """An account's key gets that account's plan; other keys have limits of their own."""
-        state = get_state()
-        plan = await plan_of(state, key.user_id) if key.user_id else None
-        return key_quota(state.settings, key, plan)
+        return await quota_of_key(get_state(), key, plan_of)
 
     @api.post(
         "/checks",
@@ -267,9 +273,7 @@ def create_v1_app(
         try:
             await state.store.admit(record, await quota_for(key), state.settings.max_claims)
         except Refused as e:
-            raise HTTPException(
-                e.status, e.message, headers={"Retry-After": str(e.retry_after)}
-            ) from e
+            raise HTTPException(e.status, e.message, headers=e.headers) from e
         start(state, record, req)
         if wait:
             await _wait_until_finished(state.store, record.id, state.settings.api_wait_seconds)
@@ -318,7 +322,7 @@ class NewKeyRequest(BaseModel):
     monthly_claims: int | None = Field(default=None, ge=1, le=10_000_000)
 
 
-def create_admin_router(get_state: Callable[[], Any]) -> APIRouter:
+def create_admin_router(get_state: Callable[[], Any], plan_of: PlanOf) -> APIRouter:
     router = APIRouter(prefix="/api/admin", include_in_schema=False)
 
     async def require_admin(request: Request) -> None:
@@ -354,19 +358,24 @@ def create_admin_router(get_state: Callable[[], Any]) -> APIRouter:
 
     @router.get("/keys", dependencies=[Depends(require_admin)])
     async def list_keys():
-        store = get_state().store
-        now = store.now()
+        """Every key with the limits in force now: for an account's key, those of its plan."""
+        state = get_state()
+        store, now = state.store, state.store.now()
         keys = await store.list_api_keys()
+        quotas = [await quota_of_key(state, k, plan_of) for k in keys]
         today, month = await asyncio.gather(
             store.usage_by_scope(day_of(now)), store.usage_by_scope(month_of(now))
         )
         return [
             {
                 **k.model_dump(),
-                "used_today": today.get(checks_scope(key_owner(k)), 0),
-                "claims_this_month": month.get(claims_scope(key_owner(k)), 0),
+                "rate_per_minute": q.rates[0].limit,
+                "daily_quota": q.caps[0].cap,
+                "monthly_claims": q.monthly_claims,
+                "used_today": today.get(checks_scope(q.owner), 0),
+                "claims_this_month": month.get(claims_scope(q.owner), 0),
             }
-            for k in keys
+            for k, q in zip(keys, quotas, strict=True)
         ]
 
     @router.get("/usage", dependencies=[Depends(require_admin)])

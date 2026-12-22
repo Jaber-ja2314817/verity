@@ -16,8 +16,8 @@ async def plan_queries(claim: ExtractedClaim, deps: "Deps", trace: Trace) -> lis
 
 async def plan_searches(
     claim: ExtractedClaim, deps: "Deps", trace: Trace
-) -> tuple[list[PlannedQuery], bool]:
-    """plan_queries plus FAST's call on whether the claim is about a recent event."""
+) -> tuple[list[PlannedQuery], QueryPlan]:
+    """plan_queries plus FAST's whole answer, which says what kind of claim this is."""
     n = deps.settings.queries_per_claim
     today = deps.today()
     plan = await deps.llm.structured(
@@ -40,4 +40,4 @@ async def plan_searches(
     queries = queries[:n]
     if len(queries) < n and " ".join(claim.text.lower().split()) not in seen:
         queries.append(PlannedQuery(query=claim.text, intent="neutral"))
-    return queries, plan.time_sensitive
+    return queries, plan

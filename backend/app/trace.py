@@ -24,6 +24,7 @@ class Trace:
         # "" = this check may reuse any cached result; else only those of this customer.
         self.cache_scope = ""
         self.fresh = False  # True: search again instead of using cached results
+        self.degraded = False  # True: a call failed and the check went on with less evidence
 
     def cost(self, model: str, input_tokens: int | None, output_tokens: int | None) -> float | None:
         if model not in self.prices or input_tokens is None or output_tokens is None:
@@ -81,6 +82,18 @@ def cache_scope() -> str:
 def may_use_cache() -> bool:
     trace = _current.get()
     return trace is None or not trace.fresh
+
+
+def mark_degraded() -> None:
+    """Called where the pipeline goes on after a failed call. The result still counts for this
+    check, but is not kept for the next one."""
+    if (trace := _current.get()) is not None:
+        trace.degraded = True
+
+
+def is_degraded() -> bool:
+    trace = _current.get()
+    return trace is not None and trace.degraded
 
 
 def count_search_credits(credits: float) -> None:

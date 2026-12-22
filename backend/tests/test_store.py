@@ -6,13 +6,15 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.apikeys import ApiKey, hash_key
+from app.db import PgDb, Schema
 from app.schemas import (
     CheckRecord,
     ClaimResult,
     JuryResult,
     Verdict,
 )
-from app.store import PgStore, Store, make_store, new_id
+from app.store import INTERRUPTED_MESSAGE, PgStore, Store, make_store, new_id
+from app.tables import SCHEMA
 from app.usage import DailyCap, Quota, RateRule, Refused
 
 NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
@@ -119,10 +121,11 @@ async def test_concurrent_saves_keep_call_order(tmp_path):
 async def test_fail_unfinished_marks_only_open_checks(store):
     for cid, status in [("a", "queued"), ("b", "running"), ("c", "done"), ("d", "error")]:
         await store.save_check(record(cid, status))
-    assert sorted(await store.fail_unfinished("restarted")) == ["a", "b"]
-    assert await store.fail_unfinished("restarted") == []
+    assert await store.has_unfinished()
+    assert sorted(await store.fail_unfinished()) == ["a", "b"]
+    assert await store.fail_unfinished() == [] and not await store.has_unfinished()
     a, c = await store.get_check("a"), await store.get_check("c")
-    assert (a.status, a.error) == ("error", "restarted")
+    assert (a.status, a.error) == ("error", INTERRUPTED_MESSAGE)
     assert c.status == "done"
 
 
@@ -136,12 +139,25 @@ async def test_fail_checks_marks_only_the_given_open_checks(store):
     assert (await store.get_check("c")).status == "done"
 
 
-async def test_fail_unfinished_can_leave_young_checks_alone(store):
+async def test_only_checks_whose_server_went_silent_are_failed(store):
+    """However long a check has waited or run: what counts is when its server last spoke."""
+    for id_ in ("dead", "alive", "here"):
+        await store.admit(record(id_), quota(), want=3)
+    store.now = lambda: NOW + timedelta(seconds=290)
+    await store.keep_alive(["alive"])
+    await store.keep_alive([])
+    store.now = lambda: NOW + timedelta(seconds=400)
+    assert await store.fail_unfinished(300, running_here={"here"}) == ["dead"]
+    assert (await counts(store))[2] == 6  # its claims were given back
+    assert (await store.get_check("alive")).status == "queued"
+
+
+async def test_a_check_from_before_servers_reported_is_judged_by_its_age(store):
     old, young = record("old", "running"), record("young", "running")
-    young.created_at = (NOW - timedelta(seconds=599)).isoformat()
+    young.created_at = (NOW - timedelta(seconds=299)).isoformat()
     await store.save_check(old)
     await store.save_check(young)
-    assert await store.fail_unfinished("restarted", older_than_s=600) == ["old"]
+    assert await store.fail_unfinished(300) == ["old"]
 
 
 # ---- admission: everything is counted, or nothing
@@ -177,9 +193,15 @@ async def test_the_last_claims_of_the_month_limit_the_check(store):
     last = record("b")
     await store.admit(last, quota(claims=4), want=3)
     assert last.claim_limit == 1
-    with pytest.raises(Refused, match="all 4 claims used"):
+    with pytest.raises(Refused, match="still running hold") as held:
         await store.admit(record("c"), quota(claims=4), want=3)
+    assert held.value.retry_after == 30  # they may use fewer than they reserved
     assert await counts(store) == (2, 2, 4)
+    await store.save_check(record("a", "done", claims=[claim(1), claim(2), claim(3)]))
+    await store.save_check(record("b", "done", claims=[claim(1)]))
+    with pytest.raises(Refused, match="all 4 claims used") as used:
+        await store.admit(record("c"), quota(claims=4), want=3)
+    assert used.value.retry_after == 9 * 86400 + 12 * 3600
     store.now = lambda: datetime(2027, 1, 1, tzinfo=UTC)  # a new month starts at 0
     await store.admit(record("c"), quota(claims=4), want=3)
 
@@ -266,12 +288,12 @@ async def test_reused_claims_are_counted_and_reported(store):
 
 
 async def test_history_lists_the_owners_checks_newest_first(store):
-    for i, owner in enumerate(["user:a", "user:b", "user:a"]):
+    for i, owner in enumerate(["key:a", "key:b", "key:a"]):
         rec = record(f"r{i}")
         rec.created_at = f"2026-12-2{i}T00:00:00+00:00"
         await store.admit(rec, quota(owner), want=1)
-    assert [r.id for r in await store.list_checks("user:a")] == ["r2", "r0"]
-    assert [r.id for r in await store.list_checks("user:a", limit=1)] == ["r2"]
+    assert [r.id for r in await store.list_checks("key:a")] == ["r2", "r0"]
+    assert [r.id for r in await store.list_checks("key:a", limit=1)] == ["r2"]
 
 
 # ---- caches
@@ -373,6 +395,22 @@ async def test_a_failed_transaction_leaves_nothing(store):
     await store.save_check(record("still-works"))
 
 
+async def test_a_failed_clean_up_does_not_fail_the_check(store, monkeypatch):
+    async def broken():
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("app.store.SWEEP_EVERY", 1)
+    monkeypatch.setattr(store, "sweep", broken)
+    await store.admit(record("a"), quota(), want=3)
+    assert await store.get_check("a") is not None
+
+
+async def test_a_nul_character_is_no_server_error(store):
+    assert await store.get_check("a\0b") is None
+    await store.create_api_key(api_key("k\0"), hash_key("x"))
+    assert len(await store.list_api_keys()) == 1
+
+
 async def test_cancelled_calls_do_not_break_the_store(store):
     for i in range(20):
         task = asyncio.create_task(store.admit(record(f"r{i}"), quota(), want=3))
@@ -398,7 +436,7 @@ async def check_upgraded(store: Store) -> None:
     [key] = await store.list_api_keys()
     assert (key.id, key.monthly_claims, key.user_id) == ("k1", None, None)
     assert (await store.get_check("old")).status == "done"
-    assert await store.fail_unfinished("restarted") == ["open"]
+    assert await store.fail_unfinished() == ["open"]
     await store.admit(record("new"), quota(), want=1)
 
 
@@ -470,3 +508,53 @@ def test_make_store_picks_the_database(tmp_path):
     assert type(local) is Store
     local.close()
     assert isinstance(make_store(tmp_path, "postgresql://localhost/x"), PgStore)
+
+
+async def test_a_connection_the_database_closed_is_replaced(pg_url):
+    """Neon closes them when it goes to sleep."""
+    import psycopg
+
+    store = PgStore(pg_url)
+    await store.init()
+    await asyncio.gather(*(store.usage("x", "y") for _ in range(5)))
+    with psycopg.connect(pg_url, autocommit=True) as conn:
+        pids = [c.info.backend_pid for c in store.db.pool._pool]
+        assert pids
+        for pid in pids:
+            conn.execute("SELECT pg_terminate_backend(%s)", (pid,))
+    for i in range(len(pids) + 1):
+        await store.admit(record(f"r{i}"), quota(), want=1)
+    await store.aclose()
+
+
+async def test_the_schema_can_change_while_checks_are_admitted_and_finished(pg_url):
+    """A new version starts, several instances at once, on the database of a busy old one."""
+    old = PgStore(pg_url)
+    await old.init()
+    stop, done = asyncio.Event(), 0
+
+    async def busy(n: int) -> None:
+        nonlocal done
+        while not stop.is_set():
+            rec = record(f"r{n}-{done}-{new_id()}")
+            await old.admit(rec, quota(f"key:{n}", rate=10**6, daily=10**6, site=10**6,
+                                       claims=None), want=3)  # fmt: skip
+            rec.status, rec.claims = "done", [claim(1)]
+            assert await old.save_check(rec)
+            done += 1
+
+    workers = [asyncio.create_task(busy(n)) for n in range(4)]
+    for i in range(8):
+        schema = Schema(
+            SCHEMA.tables,
+            (*SCHEMA.columns, ("checks", f"extra{i}", "TEXT")),
+            (*SCHEMA.indexes, f"CREATE INDEX IF NOT EXISTS extra{i} ON usage_counters (amount)"),
+        )
+        new = [PgDb(pg_url, schema) for _ in range(3)]
+        await asyncio.gather(*(db.open() for db in new))
+        assert await new[0].all(f"SELECT extra{i} FROM checks LIMIT 1") is not None
+        await asyncio.gather(*(db.aclose() for db in new))
+    stop.set()
+    await asyncio.gather(*workers)  # raises if any request was refused or killed
+    assert done > 8 and await old.db._schema_is_current()
+    await old.aclose()

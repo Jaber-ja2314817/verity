@@ -73,6 +73,7 @@ def test_complete_billing_settings_have_no_problems():
         ({"paddle_price_ids": {"plus": "pri_1"}}, "no price for: pro"),
         ({"accounts_enabled": False}, "ACCOUNTS_ENABLED"),
         ({"public_url": ""}, "PUBLIC_URL"),
+        ({"paid_daily_check_cap": 199}, "PAID_DAILY_CHECK_CAP"),
         ({"share_cache_between_customers": None}, "SHARE_CACHE_BETWEEN_CUSTOMERS"),
         ({"news_provider": "gnews", "news_api_key": "n"}, "NEWS_COMMERCIAL_LICENSE"),
         ({"news_provider": "newsdata", "news_api_key": "n"}, "NEWS_COMMERCIAL_LICENSE"),

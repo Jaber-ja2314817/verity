@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from ..quotes import find_quote, normalize
 from ..schemas import Evidence, EvidenceAssessment, Source, SourceAssessment
 from ..search import _site, collect_sources, normalize_url
-from ..trace import Trace
+from ..trace import Trace, mark_degraded
 from .ingest import defuse, load_prompt, render, system_prompt
 
 if TYPE_CHECKING:
@@ -35,6 +35,7 @@ async def find_sources(
         raise failures[0]
     for e in failures:
         log.warning("search query failed: %r", e)
+        mark_degraded()
     return collect_sources(
         [o for o in outcomes if not isinstance(o, BaseException)],
         max_per_domain=s.max_sources_per_domain,
@@ -59,6 +60,7 @@ async def find_news_sources(queries: list[str], deps: "Deps", *, claim: str) -> 
         raise failures[0]
     for e in failures:
         log.warning("news query failed: %r", e)
+        mark_degraded()
     return collect_sources(
         [o for o in outcomes if not isinstance(o, BaseException)],
         max_per_domain=s.max_sources_per_domain,
@@ -110,6 +112,7 @@ async def assess_evidence(
         except Exception:  # noqa: BLE001 - the retry is optional; keep the first answer
             log.warning("%s retry failed; skipped sources count as irrelevant", step,
                         exc_info=True)  # fmt: skip
+            mark_degraded()
     by_id = {x.id: x for x in sources}
     seen: dict[int, Evidence] = {}
     for item in items:

@@ -26,8 +26,9 @@ NEWS_SETTING_KEYS = (
     "news_min_sources", "news_fetch_pages",
 )  # fmt: skip
 PIPELINE_FILES = (
-    "app/pipeline/*.py", "app/prompts/*.md", "app/jsonutil.py", "app/llm.py", "app/news.py",
-    "app/quotes.py", "app/reliability.py", "app/schemas.py", "app/search.py",
+    "app/pipeline/*.py", "app/prompts/*.md", "app/gdelt.py", "app/jsonutil.py", "app/llm.py",
+    "app/news.py", "app/quotes.py", "app/reliability.py", "app/schemas.py", "app/search.py",
+    "app/webpage.py",
 )  # fmt: skip
 WHAT = {
     "version": "the run file format",

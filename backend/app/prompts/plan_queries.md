@@ -19,6 +19,10 @@ outlets would be reporting on now (an announcement, election, attack, match, mar
 statement someone made this week). Set it to false for settled facts (history, science,
 geography, definitions, long-standing statistics).
 
+Also set relative_date: true when the claim has words whose meaning depends on today's date, in
+any language ("today", "yesterday", "this year", "last month", "currently", "five years ago").
+Set it to false otherwise.
+
 <claim>
 {claim}
 </claim>

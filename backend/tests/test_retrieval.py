@@ -1,3 +1,4 @@
+import time
 from datetime import date
 from types import SimpleNamespace
 
@@ -68,6 +69,15 @@ def test_clean_markdown():
     md = "[Home](/) | [About](/a)\n* [News](/n)\n![logo](l.png)\n"
     md += "# [Title](/t)\nSee **the** [report](/r)."
     assert clean_markdown(md) == "# Title\nSee the report."
+
+
+@pytest.mark.parametrize("hostile", ["[", "![", "[a](", "![a](", "[a](b", "![](["])
+def test_a_hostile_page_does_not_block_the_server(hostile):
+    """These took minutes: the time used to grow with the square of the length."""
+    page = hostile * (1_000_000 // len(hostile))
+    start = time.perf_counter()
+    clean_markdown(page)
+    assert time.perf_counter() - start < 2
 
 
 def test_iso_date():

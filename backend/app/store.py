@@ -6,9 +6,10 @@ billing.py, on the same `store.db`.
 """
 
 import json
+import logging
 import math
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -17,8 +18,12 @@ from .db import Db, PgDb, SqliteDb, Tx
 from .schemas import CheckRecord
 from .tables import SCHEMA
 from .usage import (
+    CLAIMS_HELD_MESSAGE,
+    CLAIMS_HELD_RETRY_S,
+    NO_ACCOUNT_MESSAGE,
     Quota,
     Refused,
+    account_of,
     cached_scope,
     claims_scope,
     cost_scope,
@@ -28,6 +33,8 @@ from .usage import (
     seconds_until_utc_midnight,
 )
 
+log = logging.getLogger("verity")
+
 FINISHED = ("done", "error")
 OPEN = "status IN ('queued', 'running')"
 KEY_COLUMNS = (
@@ -35,6 +42,11 @@ KEY_COLUMNS = (
     "monthly_claims, user_id"
 )
 SWEEP_EVERY = 200  # admissions between clean-ups of expired rate windows
+# The server running a check says so every ALIVE_EVERY_S. After STALE_AFTER_S of silence that
+# server is gone, and so is the check.
+ALIVE_EVERY_S = 60
+STALE_AFTER_S = 300
+INTERRUPTED_MESSAGE = "The server restarted before this check finished. Please run it again."
 
 
 def make_store(data_dir: str | Path, database_url: str = "") -> "Store":
@@ -94,6 +106,9 @@ class Store:
         on the record as `claim_limit`."""
         now = self.now()
         async with self.db.tx() as tx:
+            account = account_of(quota.owner)
+            if account and not await self.lock_account(tx, account):
+                raise Refused(NO_ACCOUNT_MESSAGE, 0, status=401)
             for rule in quota.rates:
                 wait = await self._hit(tx, rule.bucket, rule.limit, rule.window_s, now)
                 if wait is not None:
@@ -109,18 +124,37 @@ class Store:
                     reserved = n
                     break
             if not reserved:
+                if await self._claims_held(tx, quota.owner, month):
+                    raise Refused(CLAIMS_HELD_MESSAGE, CLAIMS_HELD_RETRY_S)
                 message = quota.claims_message.format(cap=quota.monthly_claims)
                 raise Refused(message, seconds_until_next_month(now))
             record.claim_limit = reserved
             await tx.run(
                 "INSERT INTO checks (id, created_at, status, record_json, owner, month, "
-                "claims_reserved, claims_counted) VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+                "claims_reserved, claims_counted, alive_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
                 (record.id, record.created_at, record.status, record.model_dump_json(),
-                 quota.owner, month, reserved),
+                 quota.owner, month, reserved, now.isoformat()),
             )  # fmt: skip
         self._admissions += 1
         if self._admissions % SWEEP_EVERY == 0:
-            await self.sweep()
+            try:
+                await self.sweep()
+            except Exception:  # noqa: BLE001 - the check is admitted; the next sweep cleans up
+                log.warning("could not delete expired rows", exc_info=True)
+
+    async def lock_account(self, tx: Tx, user_id: str) -> bool:
+        """Lock an account until the transaction ends, so it cannot be deleted meanwhile. False:
+        it does not exist (any more)."""
+        return await tx.run("UPDATE users SET id = id WHERE id = ?", (user_id,)) == 1
+
+    async def _claims_held(self, tx: Tx, owner: str, month: str) -> bool:
+        """Do running checks hold claims that they may still give back?"""
+        row = await tx.one(
+            f"SELECT 1 FROM checks WHERE owner = ? AND month = ? AND claims_reserved > 0 AND {OPEN}"
+            " LIMIT 1",
+            (owner, month),
+        )
+        return row is not None
 
     async def save_check(self, record: CheckRecord) -> bool:
         """Save a check's progress or result. A finished check never changes again: False means
@@ -183,17 +217,33 @@ class Store:
         )
         return [CheckRecord.model_validate_json(r[0]) for r in rows]
 
-    async def fail_unfinished(self, message: str, older_than_s: float = 0) -> list[str]:
-        """Fail every queued or running check created at least older_than_s ago: it died with
-        its server. Where several instances share the database, the caller passes a minimum age,
-        because a younger check may still be running on another instance."""
-        cutoff = (self.now() - timedelta(seconds=older_than_s)).isoformat()
-        rows = await self.db.all(
-            f"SELECT id FROM checks WHERE {OPEN} AND created_at <= ?", (cutoff,)
-        )
-        return await self.fail_checks([r[0] for r in rows], message)
+    async def keep_alive(self, ids: Collection[str]) -> None:
+        """Say that these checks are still queued or running in this process."""
+        now = self.now().isoformat()
+        for check_id in sorted(ids):
+            await self.db.run(
+                f"UPDATE checks SET alive_at = ? WHERE id = ? AND {OPEN}", (now, check_id)
+            )
 
-    async def fail_checks(self, ids: list[str], message: str) -> list[str]:
+    async def has_unfinished(self) -> bool:
+        return await self.db.one(f"SELECT 1 FROM checks WHERE {OPEN} LIMIT 1") is not None
+
+    async def fail_unfinished(
+        self, silent_for_s: float = 0, *, running_here: Collection[str] = ()
+    ) -> list[str]:
+        """Fail every queued or running check whose server has not reported it for that long: it
+        died with its server. With 0 that is all of them: only right when no other instance uses
+        this database. Those in running_here are left alone. Returns the ids it failed."""
+        cutoff = (self.now() - timedelta(seconds=silent_for_s)).isoformat()
+        rows = await self.db.all(
+            f"SELECT id FROM checks WHERE {OPEN} AND COALESCE(alive_at, created_at) <= ?",
+            (cutoff,),
+        )
+        return await self.fail_checks([r[0] for r in rows if r[0] not in running_here])
+
+    async def fail_checks(
+        self, ids: Collection[str], message: str = INTERRUPTED_MESSAGE
+    ) -> list[str]:
         """Fail these checks if they are still queued or running. Returns those that were."""
         failed = []
         for check_id in ids:

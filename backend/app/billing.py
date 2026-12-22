@@ -10,14 +10,14 @@ import hmac
 import json
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 
 from .accounts import AccountError
 from .config import Settings
-from .plans import FREE_PLAN, Plan, load_plans, plan_or_free
+from .plans import Plan, load_plans, plan_or_free
 from .store import Store
 
 log = logging.getLogger("verity")
@@ -34,6 +34,13 @@ WEBHOOK_MAX_BYTES = 1_000_000
 
 # past_due: a payment failed and Paddle is still retrying it. Paddle then cancels or pauses.
 ENTITLED = ("active", "trialing", "past_due")
+# A cancelled plan ends at ends_at even if Paddle's last webhook never arrives. The days in between
+# are for one that is only late.
+ENDED_GRACE = timedelta(days=3)
+# One checkout at a time per account; long enough for the calls to Paddle one of them makes.
+CHECKOUT_LOCK_S = 3 * PADDLE_TIMEOUT_S
+# A transaction the customer has not paid yet, so it can be shown again instead of a second one.
+UNPAID = ("draft", "ready")
 NO_DECIMALS = ("CLP", "JPY", "KRW", "VND")
 
 UNREACHABLE = "The payment provider could not be reached. Nothing was charged. Please try again."
@@ -41,6 +48,11 @@ UNSURE = (
     "The payment provider did not confirm the change. Reload this page in a minute to see "
     "whether it went through before you try again."
 )
+PAYMENT_OPEN = (
+    "An earlier payment for this account is still being processed. Your plan starts as soon as it "
+    "is confirmed. Reload this page in a few minutes."
+)
+CHECKOUT_BUSY = "A checkout is already being opened. Please wait a moment and try again."
 
 
 @dataclass(frozen=True)
@@ -52,9 +64,10 @@ class Subscription:
     period_end: str | None
     ends_at: str | None  # set once it is cancelled: the plan works until then
 
-    @property
-    def entitled(self) -> bool:
-        return self.status in ENTITLED
+    def entitled(self, now: datetime) -> bool:
+        if self.status not in ENTITLED:
+            return False
+        return not self.ends_at or now < datetime.fromisoformat(self.ends_at) + ENDED_GRACE
 
     @property
     def will_charge(self) -> bool:
@@ -140,16 +153,20 @@ def money(amount: str, currency: str) -> str:
 class PaddleError(RuntimeError):
     """Paddle refused a request or could not be reached. The text names no customer data."""
 
+    def __init__(self, message: str, *, status: int = 0):
+        super().__init__(message)
+        self.status = status  # HTTP status of Paddle's answer; 0: there was none
+
 
 class Paddle:
-    """The five Paddle API calls Verity makes."""
+    """The Paddle API calls Verity makes."""
 
     def __init__(self, s: Settings, client: httpx.AsyncClient | None = None):
         self.client = client or httpx.AsyncClient(timeout=PADDLE_TIMEOUT_S)
         self.base = API_URLS[s.paddle_environment]
         self.headers = {"Authorization": f"Bearer {s.paddle_api_key}", "Paddle-Version": "1"}
 
-    async def _call(self, method: str, path: str, body: dict) -> dict:
+    async def _call(self, method: str, path: str, body: dict | None = None) -> dict:
         try:
             res = await self.client.request(
                 method, self.base + path, json=body, headers=self.headers
@@ -164,7 +181,9 @@ class Paddle:
             answer = {}
         if res.status_code >= 400 or not isinstance(answer.get("data"), dict):
             error = answer.get("error") if isinstance(answer.get("error"), dict) else {}
-            raise PaddleError(f"HTTP {res.status_code} {error.get('code', '')}".strip())
+            raise PaddleError(
+                f"HTTP {res.status_code} {error.get('code', '')}".strip(), status=res.status_code
+            )
         return answer["data"]
 
     async def create_transaction(self, price_id: str, user_id: str) -> str:
@@ -180,6 +199,23 @@ class Paddle:
         if not isinstance(data.get("id"), str):
             raise PaddleError("the transaction has no id")
         return data["id"]
+
+    async def transaction(self, transaction_id: str) -> tuple[str, str | None] | None:
+        """(status, id of the subscription it started, if any), or None if there is no such
+        transaction, for example because it was made in the other Paddle environment."""
+        try:
+            data = await self._call("GET", f"/transactions/{transaction_id}")
+        except PaddleError as e:
+            if e.status == 404:
+                return None
+            raise
+        subscription = data.get("subscription_id")
+        return str(data.get("status")), str(subscription) if subscription else None
+
+    async def change_transaction(self, transaction_id: str, price_id: str) -> None:
+        """Make an unpaid transaction about another price."""
+        items = [{"price_id": price_id, "quantity": 1}]
+        await self._call("PATCH", f"/transactions/{transaction_id}", {"items": items})
 
     def _change(self, price_id: str) -> dict:
         return {
@@ -227,27 +263,37 @@ class Billing:
 
     # ---- reading ----
     async def subscriptions(self, user_id: str) -> list[Subscription]:
-        """Newest first."""
+        """Newest first. Subscriptions of the other Paddle environment do not count: plans paid
+        with a test card in the sandbox end when the site starts to sell."""
         rows = await self.store.db.all(
-            f"SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions WHERE user_id = ? "
+            f"SELECT {SUBSCRIPTION_COLUMNS}, environment FROM subscriptions WHERE user_id = ? "
             "ORDER BY occurred_at DESC",
             (user_id,),
         )
-        return [Subscription(*r) for r in rows]
+        ours = (None, self.settings.paddle_environment)
+        return [Subscription(*r[:-1]) for r in rows if self.paddle is None or r[-1] in ours]
 
     async def current(self, user_id: str) -> tuple[Plan, Subscription | None]:
-        """The account's plan, and the subscription to show: the one behind the plan, else the
-        newest."""
+        """The account's plan (the best one paid for) and the subscription to show and manage.
+        That is one that will be charged again if there is any, so it can always be cancelled."""
         subscriptions = await self.subscriptions(user_id)
-        plans = load_plans()
-        paid = [s for s in subscriptions if s.entitled and s.plan_id in plans]
-        if paid:
-            best = max(paid, key=lambda s: plans[s.plan_id or FREE_PLAN].price_usd)
-            return plan_or_free(best.plan_id), best
-        for s in subscriptions:
-            if s.entitled:
+        now = self.store.now()
+        running = [s for s in subscriptions if s.entitled(now)]
+        for s in running:
+            if s.plan_id not in load_plans():
                 log.error("subscription %s has no known plan (%s)", s.id, s.plan_id)
-        return plan_or_free(None), subscriptions[0] if subscriptions else None
+
+        def price(s: Subscription) -> float:
+            return plan_or_free(s.plan_id).price_usd
+
+        best = max(running, key=price, default=None)
+        # Among equals max() keeps the first, which is the newest.
+        shown = max(
+            subscriptions,
+            key=lambda s: (s.will_charge, s.entitled(now), price(s)),
+            default=None,
+        )
+        return plan_or_free(best.plan_id if best else None), shown
 
     async def plan(self, user_id: str) -> Plan:
         return (await self.current(user_id))[0]
@@ -261,21 +307,72 @@ class Billing:
         return prices[0]
 
     async def checkout(self, user_id: str, plan_id: str) -> str:
+        """The address of the page that takes the payment. An account has one checkout: asking
+        again shows the same transaction, so paying in two tabs cannot start two plans."""
         assert self.paddle is not None
         price = self._price(plan_id)
-        if any(s.entitled or s.status == "paused" for s in await self.subscriptions(user_id)):
-            raise AccountError(409, "You already have a plan. Change it on your account page.")
+        lock = f"checkout:{user_id}"
+        if (wait := await self.store.hit(lock, 1, CHECKOUT_LOCK_S)) is not None:
+            raise AccountError(429, CHECKOUT_BUSY, retry_after=min(wait, 5))
         try:
-            transaction = await self.paddle.create_transaction(price, user_id)
+            known = await self.subscriptions(user_id)
+            now = self.store.now()
+            if any(s.entitled(now) or s.status == "paused" for s in known):
+                raise AccountError(409, "You already have a plan. Change it on your account page.")
+            transaction = await self._open_transaction(user_id, price, {s.id for s in known})
         except PaddleError as e:
             log.error("paddle checkout failed: %s", e)
             raise AccountError(502, UNREACHABLE) from None
+        finally:
+            await self.store.clear_hits(lock)
         return f"{self.settings.public_url}/checkout?_ptxn={transaction}"
+
+    async def _open_transaction(self, user_id: str, price: str, known: set[str]) -> str:
+        """The account's unpaid transaction, or a new one. `known`: its subscriptions that have
+        been reported to us; a paid transaction of any other is still on its way."""
+        assert self.paddle is not None
+        db = self.store.db
+        last = await db.one(
+            "SELECT transaction_id, price_id FROM checkouts WHERE user_id = ?", (user_id,)
+        )
+        found = await self.paddle.transaction(last[0]) if last else None
+        if last and found:
+            status, subscription_id = found
+            if status in UNPAID and await self._about(last[0], last[1], price):
+                await db.run(
+                    "UPDATE checkouts SET price_id = ? WHERE user_id = ?", (price, user_id)
+                )
+                return last[0]
+            if status not in (*UNPAID, "canceled") and subscription_id not in known:
+                raise AccountError(409, PAYMENT_OPEN)
+        transaction = await self.paddle.create_transaction(price, user_id)
+        await db.run(
+            "INSERT INTO checkouts (user_id, transaction_id, price_id, created_at) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET "
+            "transaction_id = excluded.transaction_id, price_id = excluded.price_id, "
+            "created_at = excluded.created_at",
+            (user_id, transaction, price, self.store.now().isoformat()),
+        )
+        return transaction
+
+    async def _about(self, transaction_id: str, old_price: str, price: str) -> bool:
+        """Make an unpaid transaction about `price`. False: Paddle does not allow it."""
+        assert self.paddle is not None
+        if old_price == price:
+            return True
+        try:
+            await self.paddle.change_transaction(transaction_id, price)
+        except PaddleError as e:
+            if 400 <= e.status < 500:
+                log.warning("paddle did not change a checkout (%s); opening another", e)
+                return False
+            raise
+        return True
 
     async def _upgradable(self, user_id: str, plan_id: str) -> tuple[Subscription, str]:
         price = self._price(plan_id)
         plan, subscription = await self.current(user_id)
-        if subscription is None or not subscription.entitled:
+        if subscription is None or not subscription.entitled(self.store.now()):
             raise AccountError(409, "You have no running plan to change. Choose a plan first.")
         if load_plans()[plan_id].price_usd <= plan.price_usd:
             raise AccountError(
@@ -347,15 +444,29 @@ class Billing:
             log.error("subscription %s does not say which account it is for", e.id)
         await self.store.db.run(
             "INSERT INTO subscriptions (id, user_id, customer_id, plan_id, status, period_end, "
-            "ends_at, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ends_at, occurred_at, environment) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (id) DO UPDATE SET "
             "user_id = COALESCE(excluded.user_id, subscriptions.user_id), "
             "customer_id = excluded.customer_id, "
             "plan_id = COALESCE(excluded.plan_id, subscriptions.plan_id), "
             "status = excluded.status, period_end = excluded.period_end, "
-            "ends_at = excluded.ends_at, occurred_at = excluded.occurred_at "
+            "ends_at = excluded.ends_at, occurred_at = excluded.occurred_at, "
+            "environment = excluded.environment "
             "WHERE subscriptions.occurred_at <= excluded.occurred_at",
             (e.id, e.user_id, e.customer_id, plan_id, e.status, e.period_end, e.ends_at,
-             e.occurred_at),
+             e.occurred_at, self.settings.paddle_environment),
         )  # fmt: skip
         log.info("subscription %s is %s (%s)", e.id, e.status, plan_id)
+        if e.user_id:
+            await self._warn_about_charges(e.user_id)
+
+    async def _warn_about_charges(self, user_id: str) -> None:
+        """Tell the operator about charges a customer cannot have wanted. Neither should happen;
+        both need a person to cancel and refund in Paddle."""
+        charged = [s.id for s in await self.subscriptions(user_id) if s.will_charge]
+        if not charged:
+            return
+        if await self.store.db.one("SELECT 1 FROM users WHERE id = ?", (user_id,)) is None:
+            log.error("cancel in Paddle: %s charges for a deleted account", ", ".join(charged))
+        elif len(charged) > 1:
+            log.error("one account is charged for several plans: %s", ", ".join(charged))

@@ -73,7 +73,7 @@ def make_deps(settings: Settings) -> Deps:
             max_results=settings.tavily_max_results,
             raw_content=settings.tavily_raw_content,
             chunks_per_source=settings.tavily_chunks_per_source,
-            cache_hours=settings.search_cache_hours,
+            cache_hours=settings.evidence_cache_hours,
             # Only extract_url uses this, and only for evidence pages here: read as much of
             # such a page as search results give (it keeps twice this many characters).
             max_input_chars=RAW_CACHE_CHARS // 2,
@@ -199,8 +199,8 @@ async def _assess(claim: ExtractedClaim, sources: list[Source], step: Step) -> P
 
 async def prepare_search(claim: ExtractedClaim, step: Step, search: str) -> Prepared:
     deps = step.deps
-    queries, time_sensitive = await plan_searches(claim, deps, step.trace)
-    news = wants_news(search, time_sensitive, deps)
+    queries, plan = await plan_searches(claim, deps, step.trace)
+    news = wants_news(search, plan.time_sensitive, deps)
     sources, _ = await gather_sources(claim, [q.query for q in queries], news, deps)
     return await _assess(claim, sources, step)
 
