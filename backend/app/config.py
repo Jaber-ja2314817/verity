@@ -94,8 +94,8 @@ class Settings(BaseSettings):
     # Cost display (USD per 1M tokens)
     price_fast_in: float = 0.06
     price_fast_out: float = 0.24
-    price_judge_in: float = 1.0
-    price_judge_out: float = 3.0
+    price_judge_in: float = 0.30
+    price_judge_out: float = 0.90
     # USD per Tavily credit (pay as you go). A basic search is 1 credit, an advanced one 2.
     price_tavily_credit: float = 0.008
 

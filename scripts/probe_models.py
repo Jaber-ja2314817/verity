@@ -8,6 +8,7 @@ Usage (from the repo root):  .venv/bin/python scripts/probe_models.py [--models 
 
 import argparse
 import asyncio
+import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -28,8 +29,8 @@ from app.trace import Trace  # noqa: E402
 
 BACKUPS = [
     "nvidia/Nemotron-3_5-Lightning",
+    "nvidia/Nemotron-3.5-Super-VL",
     "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B",
-    "nvidia/Nemotron-3-Ultra-550b-a55b",
 ]
 MODES: list[StructuredMode] = ["tool_forced", "tool_auto", "text_json"]
 
@@ -140,10 +141,10 @@ def recommend(results: list[ModelResult]) -> dict[str, str]:
                     return r
         return next((r for r in working if r.model != exclude), None)
 
-    judge = pick(["ultra"])
+    judge = pick(["ultra", "super"])
     fast = pick(["lightning", "nano"], exclude=judge.model if judge else "")
-    if judge and fast and "ultra" not in judge.model.lower():
-        # No Ultra available: the judge is just a second, different working model.
+    if judge and fast and not re.search("ultra|super", judge.model.lower()):
+        # No large model available: the judge is just a second, different working model.
         judge = pick(["nano", "lightning"], exclude=fast.model)
     rec: dict[str, str] = {}
     if fast:

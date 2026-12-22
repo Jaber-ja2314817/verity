@@ -15,9 +15,9 @@ that are verified against their sources and a jury of two NVIDIA Nemotron models
 - **Verified quotes.** The model must quote its sources word for word, and code checks that each
   quote really appears in the page. Quotes that don't are thrown away, so made-up quotes never
   reach the screen.
-- **Two-model jury.** Nemotron 3.5 Lightning drafts a verdict while Nemotron 3 Ultra judges the
+- **Two-model jury.** Nemotron 3.5 Lightning drafts a verdict while Nemotron 3.5 Super judges the
   same evidence independently. If they disagree, or both find the evidence too weak, Verity searches
-  again with the queries they ask for and Ultra makes the final ruling. Every result shows whether
+  again with the queries they ask for and Super makes the final ruling. Every result shows whether
   the jury agreed.
 - **Fully auditable.** The model trace lists every AI call: which Nemotron model, which step,
   tokens, time and cost, and the cost of the web searches. A typical check takes 10–30 seconds.
@@ -43,8 +43,12 @@ and the app refuses to start if either one is not an NVIDIA model or if both are
 | Plan search queries (neutral, supporting, refuting) | `nvidia/Nemotron-3_5-Lightning` | Fast, short structured output |
 | Assess evidence and pick exact quotes | `nvidia/Nemotron-3_5-Lightning` | Reads up to 8 sources per claim in one call; reasoning off to keep it at 2–3 s |
 | Draft verdict | `nvidia/Nemotron-3_5-Lightning` | First opinion |
-| Independent jury verdict | `nvidia/Nemotron-3-Ultra-550b-a55b` | A larger, different model judging the same evidence on its own |
-| Final ruling after a disagreement | `nvidia/Nemotron-3-Ultra-550b-a55b` | The stronger model settles disputes, with the extra evidence |
+| Independent jury verdict | `nvidia/Nemotron-3.5-Super-VL` | A larger, different model judging the same evidence on its own |
+| Final ruling after a disagreement | `nvidia/Nemotron-3.5-Super-VL` | The stronger model settles disputes, with the extra evidence |
+
+Until December 2026 the jury model was Nemotron 3 Ultra. Nebius has removed it from Token Factory, so
+a deployment that still names it fails every check. Set `MODEL_JUDGE`, `PRICE_JUDGE_IN` and
+`PRICE_JUDGE_OUT` as in `.env.example`.
 
 Nemotron models on Token Factory offer function calling but no JSON mode, so every structured step
 forces a tool call with a JSON schema. If the output is invalid, Verity sends the error back to the
@@ -90,9 +94,9 @@ flowchart TD
     C --> Q["3. Plan queries (Lightning)"]
     Q --> S["4. Tavily Search (cached)"]
     S --> E["5. Assess evidence (Lightning) + code quote check"]
-    E --> D["6. Draft (Lightning) and jury (Ultra), in parallel"]
+    E --> D["6. Draft (Lightning) and jury (Super), in parallel"]
     D -- agree --> R["Result + model trace"]
-    D -- "disagree / both unsure" --> X["Extra search, then final ruling (Ultra)"]
+    D -- "disagree / both unsure" --> X["Extra search, then final ruling (Super)"]
     X --> R
     C & Q & E & D & X -.-> T["Nebius Token Factory"]
 ```
@@ -157,7 +161,7 @@ and root `./` (`vercel.json` defines both services), and add these environment v
 | `NEBIUS_API_KEY` | your Nebius Token Factory API key |
 | `TAVILY_API_KEY` | your Tavily API key |
 | `MODEL_FAST` | `nvidia/Nemotron-3_5-Lightning` |
-| `MODEL_JUDGE` | `nvidia/Nemotron-3-Ultra-550b-a55b` |
+| `MODEL_JUDGE` | `nvidia/Nemotron-3.5-Super-VL` |
 | `DATABASE_URL` | optional: a Postgres address (for example Neon). Without it, Vercel forgets checks, limits and API keys, and accounts are off |
 
 Every other setting has a default (see `.env.example`). After deploying, `/api/health` should list

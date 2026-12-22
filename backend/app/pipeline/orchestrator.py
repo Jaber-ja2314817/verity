@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from openai import APIError
+
 from ..config import Settings
 from ..events import EventBus
 from ..news import NewsUnavailable
@@ -42,6 +44,7 @@ log = logging.getLogger(__name__)
 TIMEOUT_MESSAGE = "The check took too long. Try a shorter text."
 GENERIC_MESSAGE = "Something went wrong while checking. Please try again."
 SEARCH_DOWN_MESSAGE = "Web search is not responding right now. Please try again in a minute."
+MODELS_DOWN_MESSAGE = "The AI models are not available right now. Please try again later."
 CLAIM_FAILED = "Checking failed for this claim."
 SAVE_RETRY_DELAY_S = 1.0
 NO_SOURCES = "No sources found."
@@ -101,6 +104,9 @@ async def run_check(check_id: str, req: CheckRequest, deps: Deps) -> None:
         except SearchUnavailable:
             error = SEARCH_DOWN_MESSAGE
             log.warning("check_id=%s web search unavailable", check_id, exc_info=True)
+        except APIError:  # after the retries: refused key, no credit, model removed, outage
+            error = MODELS_DOWN_MESSAGE
+            log.exception("check_id=%s: Token Factory refused or did not answer", check_id)
         except TimeoutError:
             error = TIMEOUT_MESSAGE
             log.warning("check_id=%s timed out", check_id)

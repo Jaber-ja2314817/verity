@@ -1,12 +1,14 @@
 import asyncio
 
+import httpx2
 import pytest
 from conftest import FakeLLM, FakeSearch, put_check, raw_result
+from openai import NotFoundError
 
 from app.config import Settings
 from app.events import EventBus
 from app.pipeline import orchestrator
-from app.pipeline.orchestrator import SEARCH_DOWN_MESSAGE, Deps, run_check
+from app.pipeline.orchestrator import MODELS_DOWN_MESSAGE, SEARCH_DOWN_MESSAGE, Deps, run_check
 from app.schemas import (
     CheckRecord,
     CheckRequest,
@@ -388,6 +390,19 @@ async def test_search_outage_on_every_claim_says_search_is_down(deps, fake_llm, 
     rec = await run(deps)
 
     assert rec.status == "error" and rec.error == SEARCH_DOWN_MESSAGE
+
+
+@pytest.mark.parametrize("step", ["extract_claims", "plan_queries[claim 1]"])
+async def test_a_model_that_was_removed_says_so(deps, fake_llm, step):
+    gone = httpx2.Response(404, request=httpx2.Request("POST", "https://api.example.com"))
+    error = NotFoundError("The model does not exist.", response=gone, body=None)
+    if step != "extract_claims":
+        fake_llm.queue("extract_claims", ClaimExtraction(language="en", claims=[claim(1, "A")]))
+    fake_llm.queue(step, error)
+
+    rec = await run(deps)
+
+    assert rec.status == "error" and rec.error == MODELS_DOWN_MESSAGE
 
 
 async def test_bad_text_is_ingest_error(deps, fake_llm):

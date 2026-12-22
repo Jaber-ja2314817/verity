@@ -1,7 +1,9 @@
 # Feedback on Nebius Token Factory, NVIDIA Nemotron and Nebius AI Cloud
 
 Notes logged while building Verity (Oct 13–29, 2026). Verity sends every AI call to Token Factory
-and uses only `nvidia/Nemotron-3_5-Lightning` and `nvidia/Nemotron-3-Ultra-550b-a55b`.
+and uses only NVIDIA Nemotron models: `nvidia/Nemotron-3_5-Lightning`, with
+`nvidia/Nemotron-3-Ultra-550b-a55b` as the judge until December 2026 and
+`nvidia/Nemotron-3.5-Super-VL` since then.
 
 ## Nebius Token Factory
 
@@ -25,8 +27,16 @@ and uses only `nvidia/Nemotron-3_5-Lightning` and `nvidia/Nemotron-3-Ultra-550b-
 - 2026-10-19: in an eval run with 3 checks starting at once, one call failed with
   `APIConnectionError` even after the OpenAI SDK's 2 quick retries. We now retry connection errors,
   timeouts, 429 and 5xx ourselves with 1 s / 3 s / 8 s backoff inside a time budget.
+- 2026-12-22: `nvidia/Nemotron-3-Ultra-550b-a55b`, our judge model, is gone: every call returns 404
+  `model_not_found` and it is no longer in `GET /v1/models`. It was listed when we submitted. Our
+  deployed demo therefore fails every check until its settings are changed. Nothing in the API
+  replies had announced it. We moved to `nvidia/Nemotron-3.5-Super-VL`, which passed all our probes
+  (forced tool call 1.3 s).
 
 ### Suggestions
+- Announce the removal of a model in the API itself: a `Deprecation` or `Sunset` header on every
+  reply, or a date and a suggested replacement in `GET /v1/models`. For some weeks after that, the
+  old id could point to the replacement.
 - Accept more billing countries for Token Factory, or let hackathon participants redeem credits
   without a billing profile.
 - Publish a latency SLO, or return a queueing signal (for example a header), so clients can choose
