@@ -9,14 +9,14 @@ import type { Plan } from "../types";
 import { FormError } from "./fields";
 
 /** First paid plan: go to the payment page, where the price and tax are shown before paying. */
-function CheckoutButton({ plan }: { plan: Plan }) {
+function CheckoutButton({ plan, look }: { plan: Plan; look: string }) {
   const { busy, error, run } = useAction();
   return (
     <div className="space-y-3">
       <button
         type="button"
         disabled={busy}
-        className={button}
+        className={look}
         onClick={() => run(async () => leaveTo((await billingApi.checkout(plan.id)).url))}
       >
         {busy ? "Opening payment…" : `Choose ${plan.name}`}
@@ -27,7 +27,7 @@ function CheckoutButton({ plan }: { plan: Plan }) {
 }
 
 /** Higher plan: charged at once to the saved card, so show the amount and ask first. */
-function UpgradeButton({ plan }: { plan: Plan }) {
+function UpgradeButton({ plan, look }: { plan: Plan; look: string }) {
   const { busy, error, run } = useAction();
   const [amount, setAmount] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -51,7 +51,7 @@ function UpgradeButton({ plan }: { plan: Plan }) {
   if (!amount)
     return (
       <div className="space-y-3">
-        <button type="button" disabled={busy} className={button} onClick={preview}>
+        <button type="button" disabled={busy} className={look} onClick={preview}>
           {busy ? "Getting the price…" : `Upgrade to ${plan.name}`}
         </button>
         <FormError text={error} />
@@ -82,6 +82,15 @@ function UpgradeButton({ plan }: { plan: Plan }) {
   );
 }
 
-export default function PlanButton({ plan, move }: { plan: Plan; move: "checkout" | "upgrade" }) {
-  return move === "checkout" ? <CheckoutButton plan={plan} /> : <UpgradeButton plan={plan} />;
+/** `look`: classes of the button, for a page where it is not the main one. */
+export default function PlanButton({
+  plan,
+  move,
+  look = button,
+}: {
+  plan: Plan;
+  move: "checkout" | "upgrade";
+  look?: string;
+}) {
+  return move === "checkout" ? <CheckoutButton plan={plan} look={look} /> : <UpgradeButton plan={plan} look={look} />;
 }

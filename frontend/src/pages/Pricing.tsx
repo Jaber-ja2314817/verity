@@ -1,107 +1,82 @@
-import { Link } from "react-router-dom";
+import { useState } from "react";
 import { api } from "../api";
 import AccountsOnly from "../components/AccountsOnly";
+import Section from "../components/account/Section";
+import { MAX_TEXT } from "../components/InputBox";
 import LoadError from "../components/LoadError";
-import PlanButton from "../components/PlanButton";
-import { blockedReason, formatPrice, planFeatures, planMove } from "../lib/plans";
-import { useSite } from "../lib/site";
-import { button, link, title } from "../lib/ui";
+import ClaimSlider from "../components/pricing/ClaimSlider";
+import PlanCards from "../components/pricing/PlanCards";
+import Questions from "../components/pricing/Questions";
+import { MAX_CLAIMS } from "../lib/claims";
+import { cheapestFit, num } from "../lib/plans";
+import { useFreshMe, useSite } from "../lib/site";
 import { useLoad } from "../lib/useLoad";
 import { useTitle } from "../lib/useTitle";
-import type { Me, Plan } from "../types";
+import type { Me, PlanList } from "../types";
 
-const UNIT = "A claim is one factual statement. A check covers up to 3.";
+const INCLUDED: { title: string; text: string }[] = [
+  {
+    title: "Quotes checked by code",
+    text: "Every quote is looked up on the page it came from. If it is not there, you never see it.",
+  },
+  {
+    title: "Two models for each claim",
+    text: "Two NVIDIA Nemotron models judge the same evidence separately. If they disagree, Verity searches again.",
+  },
+  {
+    title: "The full record",
+    text: "Each result lists its sources, every model call and what the check cost.",
+  },
+  {
+    title: "Text or a link",
+    text: `Paste a text of up to ${num(MAX_TEXT)} characters, or the address of an article.`,
+  },
+  {
+    title: "A list of your checks",
+    text: "Your account page shows your latest checks, so you can open them again.",
+  },
+  {
+    title: "The API",
+    text: "Create a key on your account page and check claims from your own software.",
+  },
+];
 
-function Features({ plan }: { plan: Plan }) {
+function Included() {
   return (
-    <dl className="text-sm">
-      {planFeatures(plan).map((f) => (
-        <div key={f.label} className="flex justify-between gap-4 border-t border-line py-2">
-          <dt className="text-muted">{f.label}</dt>
-          <dd className="tabular-nums">{f.value}</dd>
+    <dl className="grid gap-x-10 gap-y-6 sm:grid-cols-2">
+      {INCLUDED.map((x) => (
+        <div key={x.title}>
+          <dt className="text-sm font-semibold">{x.title}</dt>
+          <dd className="mt-1 text-sm leading-relaxed text-muted">{x.text}</dd>
         </div>
       ))}
     </dl>
   );
 }
 
-function PlanAction({ plan, me }: { plan: Plan; me: Me | null }) {
-  const move = planMove(plan, me);
-  if (move === "checkout" || move === "upgrade") return <PlanButton plan={plan} move={move} />;
-  if (move === "signup")
-    return (
-      <Link to={plan.price_usd > 0 ? "/signup?next=/pricing" : "/signup"} className={button}>
-        {plan.price_usd > 0 ? `Sign up for ${plan.name}` : "Create a free account"}
-      </Link>
-    );
-  return (
-    <p className="text-sm leading-relaxed text-muted">
-      {move === "current" && <span className="text-accent">This is your plan.</span>}
-      {move === "blocked" && blockedReason(me?.subscription ?? null)}
-      {move === "downgrade" &&
-        (plan.price_usd > 0
-          ? `To move to ${plan.name}: cancel ${me?.plan.name} on your account page, keep it until the paid period ends, then choose ${plan.name}.`
-          : `You return to ${plan.name} when a cancelled plan ends.`)}
-    </p>
-  );
-}
-
-function PaidPlans({ plans, me }: { plans: Plan[]; me: Me | null }) {
+function Plans({ list: { plans, billing }, me }: { list: PlanList; me: Me | null }) {
+  // Starts at the visitor's own plan, or at the free one: nobody is steered to a dearer plan.
+  const [claims, setClaims] = useState((me?.plan ?? plans[0]).monthly_claims);
   return (
     <>
-      <h1 className={title}>Plans</h1>
-      <p className="mt-4 text-base text-muted">{UNIT}</p>
-      <ul className="mt-10 grid border-y border-line md:auto-cols-fr md:grid-flow-col">
-        {plans.map((p) => (
-          <li
-            key={p.id}
-            className="flex flex-col gap-5 border-line py-6 not-first:border-t md:px-6 md:first:pl-0 md:last:pr-0 md:not-first:border-t-0 md:not-first:border-l"
-          >
-            <div>
-              <h2 className="font-serif text-2xl font-light">{p.name}</h2>
-              <p className="mt-2">
-                <span className="font-serif text-3xl font-light">{formatPrice(p.price_usd)}</span>
-                {p.price_usd > 0 && <span className="ml-2 text-xs text-muted">a month before tax</span>}
-              </p>
-            </div>
-            <Features plan={p} />
-            <div className="mt-auto">
-              <PlanAction plan={p} me={me} />
-            </div>
-          </li>
-        ))}
-      </ul>
-      <ul className="mt-8 max-w-2xl list-disc space-y-2 pl-5 text-sm leading-relaxed text-muted">
-        <li>Claims reset on the 1st of each month (UTC). Unused claims do not carry over.</li>
-        <li>A claim answered from a recent result counts like any other. A claim that couldn't be checked does not count.</li>
-        <li>API keys use the claims of your account.</li>
-        <li>
-          Payment is handled by Paddle, which adds tax where it applies. You can cancel at any time on{" "}
-          <Link to="/account" className={link}>
-            your account page
-          </Link>{" "}
-          and keep the plan until the paid period ends.
-        </li>
-      </ul>
-    </>
-  );
-}
-
-function FreeAccount({ plan, me }: { plan: Plan; me: Me | null }) {
-  return (
-    <div className="max-w-md">
-      <h1 className={title}>A free account</h1>
-      <p className="mt-4 text-base text-muted">{UNIT}</p>
-      <div className="mt-8 border-b border-line">
-        <Features plan={plan} />
+      {!billing && (
+        <p className="mt-6 border-l-2 border-accent pl-3 text-sm leading-relaxed">
+          Paid plans are not on sale yet. The free account works today.
+        </p>
+      )}
+      <div className="mt-10">
+        <ClaimSlider plans={plans} billing={billing} claims={claims} onChange={setClaims} />
+        <PlanCards plans={plans} me={me} billing={billing} fit={cheapestFit(plans, claims)} />
       </div>
-      <p className="mt-4 text-sm leading-relaxed text-muted">
-        You also get a list of your checks. Claims reset on the 1st of each month (UTC).
-      </p>
-      <Link to={me ? "/account" : "/signup"} className={`${button} mt-6`}>
-        {me ? "Your account" : "Create a free account"}
-      </Link>
-    </div>
+      <div className="mt-16">
+        <Section title="Every plan includes">
+          <Included />
+        </Section>
+        <Section title="Common questions">
+          <Questions billing={billing} />
+        </Section>
+      </div>
+    </>
   );
 }
 
@@ -109,26 +84,28 @@ function PricingPage() {
   const { me } = useSite();
   const { data, error, reload } = useLoad(api.plans);
   return (
-    <section>
+    <article>
       <p className="eyebrow text-accent">Pricing</p>
+      <h1 className="mt-4 font-serif text-[2.35rem] font-light leading-[1.12] tracking-[-0.02em] text-balance">
+        Plans, measured in claims.
+      </h1>
+      <p className="mt-4 text-base leading-relaxed text-muted">
+        A claim is one factual statement. A check covers up to {MAX_CLAIMS} of them.
+      </p>
       {error && (
         <div className="mt-6">
           <LoadError text={error} onRetry={reload} />
         </div>
       )}
       {!data && !error && <p className="mt-6 text-sm text-muted">Loading…</p>}
-      {data &&
-        (data.billing ? (
-          <PaidPlans plans={data.plans} me={me} />
-        ) : (
-          data.plans[0] && <FreeAccount plan={data.plans[0]} me={me} />
-        ))}
-    </section>
+      {data && <Plans list={data} me={me} />}
+    </article>
   );
 }
 
 export default function Pricing() {
   useTitle("Pricing");
+  useFreshMe();
   return (
     <AccountsOnly publicPage>
       <PricingPage />

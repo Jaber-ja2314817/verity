@@ -132,6 +132,7 @@ export interface Health {
 export interface Plan {
   id: string;
   name: string;
+  summary: string; // who it is for
   price_usd: number; // per month, before tax
   monthly_claims: number;
   daily_checks: number;
@@ -140,8 +141,8 @@ export interface Plan {
 }
 
 export interface PlanList {
-  billing: boolean;
-  plans: Plan[];
+  billing: boolean; // false: the paid plans are listed, but none can be bought
+  plans: Plan[]; // the free plan first, then dearer and larger ones
   paddle: { environment: "sandbox" | "production"; client_token: string } | null;
 }
 
