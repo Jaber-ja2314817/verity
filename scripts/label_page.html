@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Verity: label the claims</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --frame: #191c19; --paper: #1f2320; --surface: #262b28; --ink: #ecebe4; --muted: #aeb2aa;
+    --line: #3a403c; --rule: #c9ccc4; --accent: #a9c6a8; --on-accent: #1f2320; --error: #ff9a8f;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: var(--frame); color: var(--ink);
+    font: 16px/1.55 "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  }
+  main { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+  header {
+    max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 1rem;
+    display: flex; justify-content: space-between; align-items: baseline; gap: 1rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .brand { font: 300 1.9rem/1 "Newsreader", ui-serif, Georgia, serif; }
+  h1, h2, .claim { font-family: "Newsreader", ui-serif, Georgia, serif; font-weight: 400; }
+  h1 { font-size: 2rem; line-height: 1.15; margin: .5rem 0 1rem; }
+  h2 { font-size: 1.35rem; margin: 2rem 0 .5rem; }
+  .claim { font-size: 1.6rem; line-height: 1.3; margin: 1.25rem 0; overflow-wrap: anywhere; }
+  .claim:focus { outline: none; }
+  .muted, small { color: var(--muted); }
+  small { font-size: .85rem; }
+  ul, ol, dl { padding-left: 1.2rem; }
+  dl { padding: 0; }
+  dt { font-weight: 600; margin-top: .75rem; }
+  dd { margin: 0; color: var(--muted); }
+  li + li { margin-top: .35rem; }
+  button, input, textarea { font: inherit; color: inherit; }
+  button {
+    min-height: 2.75rem; padding: .5rem 1.1rem; cursor: pointer;
+    background: transparent; border: 1px solid var(--muted); border-radius: .5rem;
+  }
+  button:hover { border-color: var(--accent); }
+  button.main { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .45; cursor: default; }
+  input[type=text], input[type=url], textarea {
+    width: 100%; padding: .65rem .75rem; background: var(--paper);
+    border: 1px solid var(--muted); border-radius: .5rem;
+  }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .field { margin-top: 1rem; }
+  .field label { display: block; margin-bottom: .3rem; font-weight: 500; }
+  .row { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.25rem; }
+  fieldset { border: 0; margin: 0; padding: 0; }
+  legend { padding: 0; font-weight: 500; }
+  .option {
+    display: grid; grid-template-columns: auto 1fr auto; gap: .1rem .75rem; align-items: baseline;
+    padding: .7rem .9rem; margin-top: .5rem; cursor: pointer;
+    background: var(--paper); border: 1px solid var(--line); border-radius: .5rem;
+  }
+  .option:hover { border-color: var(--muted); }
+  .option:has(input:checked) { border-color: var(--accent); background: var(--surface); }
+  .option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .option input { accent-color: var(--accent); width: 1.05rem; height: 1.05rem; align-self: center; }
+  .option span { grid-column: 2; }
+  .option b { font-weight: 600; }
+  kbd {
+    font: .8rem/1 ui-monospace, monospace; color: var(--muted);
+    border: 1px solid var(--line); border-radius: .25rem; padding: .2rem .4rem;
+  }
+  progress { display: block; width: 100%; height: .5rem; margin-top: .4rem; accent-color: var(--accent); }
+  .error { color: var(--error); }
+  @media (pointer: coarse) { kbd, .keys { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">verity.</span>
+  <span class="muted" id="who"></span>
+</header>
+<main>
+  <noscript><p class="error">This page needs JavaScript.</p></noscript>
+
+  <section id="start" hidden>
+    <h1>Label the claims</h1>
+    <p>You will read <span id="total"></span> claims and look up whether each one is true. We
+      measure Verity against your answers, so they must be your own. At 3 minutes a claim this
+      takes about <span id="hours"></span> hours. You can stop and go on whenever you like.</p>
+    <h2>Rules</h2>
+    <ul>
+      <li>Do not talk about the claims with the other person until you have both finished.</li>
+      <li>Do not look at Verity's code or its answers, and do not ask an AI tool.</li>
+      <li>Look each claim up, even when you think you know it. Prefer official statistics,
+        research, encyclopedias and major news.</li>
+      <li>Judge what an ordinary reader would understand, as of the day you look it up.</li>
+    </ul>
+    <h2>The labels</h2>
+    <dl id="definitions"></dl>
+    <h2>Begin</h2>
+    <div class="field">
+      <label for="name">Your name or initials</label>
+      <input type="text" id="name" autocomplete="off" maxlength="60">
+    </div>
+    <div class="row">
+      <button class="main" id="begin">Start or continue</button>
+      <button id="import">Continue from an exported file</button>
+      <input type="file" id="file" accept=".json,application/json" hidden>
+    </div>
+    <p class="error" id="start-error" role="alert"></p>
+    <p><small>Your answers stay in this browser; nothing is sent anywhere. To change to another
+      device, export your file, copy it there and open it with the second button.</small></p>
+  </section>
+
+  <section id="work" hidden>
+    <div>
+      <span id="count" role="status"></span>
+      <progress id="bar" aria-label="Claims answered"></progress>
+    </div>
+    <p class="claim" id="claim" tabindex="-1"></p>
+    <fieldset>
+      <legend>Your label <span id="position" class="muted"></span></legend>
+      <div id="options"></div>
+    </fieldset>
+    <div class="field">
+      <label for="link">Link to your best source <small>(optional, helps if you two differ)</small></label>
+      <input type="url" id="link" autocomplete="off" maxlength="2000" placeholder="https://">
+    </div>
+    <div class="field">
+      <label for="note">Note <small>(optional)</small></label>
+      <textarea id="note" rows="2" maxlength="2000"></textarea>
+    </div>
+    <div class="row">
+      <button id="back">Back</button>
+      <button class="main" id="next">Next</button>
+      <button id="open">Next without an answer</button>
+    </div>
+    <p class="keys"><small>Keys: <kbd>1</kbd> to <kbd>5</kbd> choose, <kbd>N</kbd> next,
+      <kbd>B</kbd> back.</small></p>
+    <h2>Save your work</h2>
+    <p id="done" class="muted"></p>
+    <div class="row">
+      <button id="export">Export my file</button>
+      <button id="rules">Read the rules again</button>
+    </div>
+    <p class="error" id="work-error" role="alert"></p>
+  </section>
+</main>
+
+<script type="application/json" id="data">__DATA__</script>
+<script>
+"use strict";
+// Label texts: shortened from backend/app/prompts/verdict.md, so people and models use the same.
+const LABELS = [
+  ["TRUE", "True", "Reliable sources clearly support the claim as worded, including its key part. Normal rounding and informal names are fine."],
+  ["FALSE", "False", "Reliable sources clearly contradict it. That includes debunked myths, a clearly wrong number, date, name or place, and a claim about today that is no longer true."],
+  ["MISLEADING", "Misleading", "Partly true, but exaggerated, cherry-picked, outdated or missing context that changes what a reader would conclude. Not for small technicalities."],
+  ["UNVERIFIED", "Unverified", "Sources are weak, contradict each other or do not settle the key part. Finding nothing about a claim does not make it false."],
+  ["UNSURE", "I am not sure", "You looked it up and cannot choose between the labels above. A third person will decide."],
+];
+const NAMES = new Set(LABELS.map(([value]) => value));
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const TEXT = new Map(DATA.claims.map((c) => [c.key, c.text]));
+const $ = (id) => document.getElementById(id);
+
+let name = "";
+let answers = {}; // claim key -> {label, link, note, at}
+let order = []; // claim keys in this person's order
+let at = 0; // position in order
+
+// ---- order: random, but the same for the same person on every device
+
+function randomFrom(text) {
+  let h = 2166136261;
+  for (const ch of text) h = Math.imul(h ^ ch.codePointAt(0), 16777619);
+  return () => {
+    h = (h + 0x6d2b79f5) | 0;
+    let t = Math.imul(h ^ (h >>> 15), 1 | h);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function shuffled(keys, seed) {
+  const random = randomFrom(seed);
+  const out = [...keys];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+// ---- storage
+
+const cleanName = (s) => s.trim().replace(/\s+/g, " ");
+const storageKey = (who) => `verity-labels:${DATA.version}:${who.toLowerCase()}`;
+
+function load(who) {
+  try {
+    return validAnswers(JSON.parse(localStorage.getItem(storageKey(who)) || "{}"));
+  } catch {
+    return {};
+  }
+}
+
+function save() {
+  try {
+    localStorage.setItem(storageKey(name), JSON.stringify(answers));
+    $("work-error").textContent = "";
+  } catch {
+    $("work-error").textContent =
+      "This browser cannot keep your answers. Export your file before you close the page.";
+  }
+}
+
+const str = (v) => (typeof v === "string" ? v.slice(0, 2000) : "");
+
+/** Only answers about claims of this page, with known labels. */
+function validAnswers(raw) {
+  const out = {};
+  for (const [key, a] of Object.entries(raw && typeof raw === "object" ? raw : {})) {
+    if (!TEXT.has(key) || !a || typeof a !== "object" || !NAMES.has(a.label)) continue;
+    out[key] = { label: a.label, link: str(a.link), note: str(a.note), at: str(a.at) };
+  }
+  return out;
+}
+
+function exportFile() {
+  const data = { version: DATA.version, name, exported_at: new Date().toISOString(), answers };
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `labels_${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "person"}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function importFile(file) {
+  let data = null;
+  try {
+    data = JSON.parse(await file.text());
+  } catch { /* reported below */ }
+  if (!data || typeof data.name !== "string" || !cleanName(data.name) || !data.answers) {
+    return "This is not a file exported from this page.";
+  }
+  if (data.version !== DATA.version) return "This file belongs to another version of the claims.";
+  const who = cleanName(data.name).slice(0, 60);
+  const merged = load(who);
+  // The later answer to each claim wins, so an old file never undoes newer work.
+  for (const [key, a] of Object.entries(validAnswers(data.answers))) {
+    if (!merged[key] || a.at >= merged[key].at) merged[key] = a;
+  }
+  begin(who, merged);
+  save();
+  return "";
+}
+
+// ---- screens
+
+function begin(who, found) {
+  name = who;
+  answers = found;
+  order = shuffled([...TEXT.keys()].sort(), `${DATA.version}:${who.toLowerCase()}`);
+  at = Math.max(0, order.findIndex((key) => !answers[key])); // the first without an answer
+  $("who").textContent = who;
+  $("start").hidden = true;
+  $("work").hidden = false;
+  go(at);
+}
+
+function showStart() {
+  $("start").hidden = false;
+  $("work").hidden = true;
+  $("name").value = name;
+}
+
+function show() {
+  const key = order[at];
+  const answer = answers[key];
+  $("claim").textContent = TEXT.get(key);
+  $("position").textContent = `for claim ${at + 1} of ${order.length}`;
+  for (const input of document.querySelectorAll("input[name=label]")) {
+    input.checked = answer?.label === input.value;
+  }
+  $("link").value = answer?.link ?? "";
+  $("note").value = answer?.note ?? "";
+  $("back").disabled = at === 0;
+  $("next").disabled = at === order.length - 1;
+  showProgress();
+}
+
+function showProgress() {
+  const done = Object.keys(answers).length;
+  const left = order.length - done;
+  $("count").textContent = `${done} of ${order.length} answered`;
+  $("bar").max = order.length;
+  $("bar").value = done;
+  $("open").disabled = left === 0;
+  $("done").textContent = left
+    ? `${left} claims still need an answer. You can export at any time as a backup or to go on with another device.`
+    : "Every claim has an answer. Export your file and send it to whoever asked you.";
+}
+
+function go(position) {
+  if (position < 0 || position >= order.length) return;
+  at = position;
+  show();
+  $("claim").focus();
+  window.scrollTo(0, 0);
+}
+
+function nextOpen() {
+  for (let i = 1; i <= order.length; i++) {
+    const position = (at + i) % order.length;
+    if (!answers[order[position]]) return go(position);
+  }
+}
+
+/** Store what is on the screen. Without a label there is nothing to keep yet. */
+function record() {
+  const chosen = document.querySelector("input[name=label]:checked");
+  if (!chosen) return;
+  answers[order[at]] = {
+    label: chosen.value,
+    link: $("link").value.trim(),
+    note: $("note").value.trim(),
+    at: new Date().toISOString(),
+  };
+  save();
+  showProgress();
+}
+
+// ---- building the page; every text is set as text, never as HTML
+
+function element(tag, text, parent) {
+  const el = document.createElement(tag);
+  if (text) el.textContent = text;
+  parent.append(el);
+  return el;
+}
+
+LABELS.forEach(([value, title, meaning], i) => {
+  element("dt", title, $("definitions"));
+  element("dd", meaning, $("definitions"));
+  const option = element("label", "", $("options"));
+  option.className = "option";
+  const input = element("input", "", option);
+  input.type = "radio";
+  input.name = "label";
+  input.value = value;
+  element("b", title, option);
+  element("kbd", String(i + 1), option).setAttribute("aria-hidden", "true");
+  element("small", meaning, element("span", "", option));
+});
+$("total").textContent = TEXT.size;
+$("hours").textContent = Math.ceil((TEXT.size * 3) / 60);
+
+$("options").addEventListener("change", record);
+$("link").addEventListener("input", record);
+$("note").addEventListener("input", record);
+$("back").addEventListener("click", () => go(at - 1));
+$("next").addEventListener("click", () => go(at + 1));
+$("open").addEventListener("click", nextOpen);
+$("export").addEventListener("click", exportFile);
+$("rules").addEventListener("click", showStart);
+$("begin").addEventListener("click", () => {
+  const who = cleanName($("name").value);
+  $("start-error").textContent = who ? "" : "Write your name or initials first.";
+  if (who) begin(who, load(who));
+});
+$("name").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") $("begin").click();
+});
+$("import").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", async () => {
+  const [file] = $("file").files;
+  $("file").value = "";
+  if (file) $("start-error").textContent = await importFile(file);
+});
+document.addEventListener("keydown", (e) => {
+  const typing = e.target.matches?.("input:not([type=radio]), textarea");
+  if ($("work").hidden || typing || e.ctrlKey || e.metaKey || e.altKey) return;
+  const key = e.key.toLowerCase();
+  if (key >= "1" && key <= String(LABELS.length)) {
+    const input = document.querySelectorAll("input[name=label]")[Number(key) - 1];
+    input.checked = true;
+    record();
+  } else if (key === "n") go(at + 1);
+  else if (key === "b") go(at - 1);
+});
+showStart();
+</script>
+</body>
+</html>

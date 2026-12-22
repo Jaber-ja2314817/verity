@@ -1,0 +1,4 @@
+# Made by scripts/labels.py make; make it again instead of committing it.
+label.html
+# These carry the names of the people who labeled.
+labels_*.json
